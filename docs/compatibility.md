@@ -1,6 +1,6 @@
 # Compatibility baseline
 
-Baseline recorded on 2026-09-29:
+Baseline recorded on 2026-12-03:
 
 | Component | Baseline constraint | Notes |
 |---|---:|---|

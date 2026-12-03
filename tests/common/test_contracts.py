@@ -80,8 +80,10 @@ def test_measurement_metadata_validates_classical_layout() -> None:
             slots=(MeasurementSlot("q0", 0), MeasurementSlot("q1", 0)),
             num_classical_bits=1,
         )
-    with pytest.raises(ValueError, match="sum"):
-        MeasurementMetadata(num_classical_bits=2, register_sizes={"c": 1})
+    partial = MeasurementMetadata(num_classical_bits=2, register_sizes={"c": 1})
+    assert partial.register_sizes == {"c": 1}
+    with pytest.raises(ValueError, match="exceed"):
+        MeasurementMetadata(num_classical_bits=2, register_sizes={"c": 3})
 
 
 def test_translation_metadata_rejects_unknown_measured_qubit() -> None:

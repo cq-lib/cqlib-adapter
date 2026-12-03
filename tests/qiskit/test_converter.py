@@ -282,6 +282,37 @@ def test_global_phase_is_preserved_in_both_directions() -> None:
     assert float(restored.global_phase) == pytest.approx(pi / 3)
 
 
+def test_global_phase_gate_instructions_accumulate_with_circuit_phase() -> None:
+    from qiskit.circuit.library import GlobalPhaseGate
+
+    circuit = QuantumCircuit(1, 1, global_phase=0.1)
+    circuit.append(GlobalPhaseGate(0.2), [])
+    circuit.append(GlobalPhaseGate(0.3), [])
+    circuit.measure(0, 0)
+
+    bundle = qiskit_to_cqlib(circuit)
+    restored = cqlib_to_qiskit(bundle.circuit, metadata=bundle.metadata)
+
+    assert bundle.metadata.global_phase == pytest.approx(0.6)
+    assert bundle.circuit.global_phase.evaluate() == pytest.approx(0.6)
+    assert float(restored.global_phase) == pytest.approx(0.6)
+
+
+def test_global_phase_gate_cancellation_resets_phase_to_zero() -> None:
+    from qiskit.circuit.library import GlobalPhaseGate
+
+    circuit = QuantumCircuit(1, 1, global_phase=0.25)
+    circuit.append(GlobalPhaseGate(-0.25), [])
+    circuit.measure(0, 0)
+
+    bundle = qiskit_to_cqlib(circuit)
+    restored = cqlib_to_qiskit(bundle.circuit, metadata=bundle.metadata)
+
+    assert bundle.metadata.global_phase == pytest.approx(0.0)
+    assert bundle.circuit.global_phase.evaluate() == pytest.approx(0.0)
+    assert float(restored.global_phase) == pytest.approx(0.0)
+
+
 def test_unbound_qiskit_parameters_are_rejected() -> None:
     theta = Parameter("theta")
     circuit = QuantumCircuit(1, 1)
@@ -334,3 +365,95 @@ def test_reverse_delay_conversion_has_explicit_m2_error() -> None:
 
     with pytest.raises(AdapterConversionError, match="delay conversion"):
         cqlib_to_qiskit(circuit)
+
+
+def test_interleaved_global_phase_gates_preserve_exact_unitary() -> None:
+    import numpy as np
+    from qiskit.circuit.library import GlobalPhaseGate
+    from qiskit.quantum_info import Operator
+
+    circuit = QuantumCircuit(2, global_phase=0.1)
+    circuit.h(0)
+    circuit.append(GlobalPhaseGate(0.2), [])
+    circuit.cx(0, 1)
+    circuit.append(GlobalPhaseGate(-0.5), [])
+    circuit.rz(0.7, 1)
+
+    bundle = qiskit_to_cqlib(circuit)
+    restored = cqlib_to_qiskit(bundle.circuit, metadata=bundle.metadata)
+
+    assert bundle.metadata.global_phase == pytest.approx(-0.2)
+    assert bundle.circuit.global_phase.evaluate() == pytest.approx(-0.2)
+    np.testing.assert_allclose(Operator(restored).data, Operator(circuit).data, atol=1e-12)
+
+
+def test_target_basis_accepts_legacy_rxx_and_pauli_rxx_aliases_with_cqlib_2() -> None:
+    circuit = QuantumCircuit(2, 2)
+    circuit.rxx(0.2, 0, 1)
+    circuit.measure([0, 1], [0, 1])
+
+    for alias in ("RXX", "PAULIRXX", "PAULI_RXX"):
+        artifact = compile_qiskit_circuit(
+            circuit,
+            options=CompilationOptions(target_basis=(alias,)),
+        )
+        assert artifact.qcis
+
+
+def test_classical_register_with_standalone_clbit_and_q_named_creg_roundtrip() -> None:
+    from qiskit.circuit import Clbit
+
+    mixed = QuantumCircuit(QuantumRegister(2, "qr"), ClassicalRegister(1, "q"), [Clbit()])
+    mixed.h(0)
+    mixed.measure(0, 0)
+    mixed.measure(1, 1)
+
+    bundle = qiskit_to_cqlib(mixed)
+    restored = cqlib_to_qiskit(bundle.circuit, metadata=bundle.metadata)
+
+    assert restored.num_qubits == 2
+    assert restored.num_clbits == 2
+    assert [(reg.name, reg.size) for reg in restored.cregs] == [("q", 1)]
+    assert restored.qregs[0].name != "q"
+    assert [restored.find_bit(bit).index for bit in restored.cregs[0]] == [0]
+
+    # Standalone Clbit placed BEFORE ClassicalRegister must keep its exact index.
+    leading = QuantumCircuit(2)
+    standalone = Clbit()
+    creg = ClassicalRegister(1, "c")
+    leading.add_bits([standalone])
+    leading.add_register(creg)
+    leading.x(0)
+    leading.measure(0, standalone)
+    leading.measure(1, creg[0])
+
+    leading_bundle = qiskit_to_cqlib(leading)
+    leading_restored = cqlib_to_qiskit(leading_bundle.circuit, metadata=leading_bundle.metadata)
+
+    assert leading_restored.num_clbits == 2
+    assert [leading_restored.find_bit(bit).index for bit in leading_restored.cregs[0]] == [1]
+    assert leading_restored.find_bit(leading_restored.clbits[0]).registers == []
+    measures = [
+        (
+            leading_restored.find_bit(inst.qubits[0]).index,
+            leading_restored.find_bit(inst.clbits[0]).index,
+        )
+        for inst in leading_restored.data
+        if inst.operation.name == "measure"
+    ]
+    assert measures == [(0, 0), (1, 1)]
+
+
+def test_fsim_gate_supports_qiskit_operator_and_matches_cqlib_matrix() -> None:
+    import numpy as np
+    from qiskit.quantum_info import Operator
+
+    circuit = QuantumCircuit(2)
+    circuit.append(FSimGate(0.37, 0.53), [0, 1])
+    bundle = qiskit_to_cqlib(circuit)
+
+    np.testing.assert_allclose(
+        Operator(circuit).data,
+        np.array(bundle.circuit.to_matrix(), dtype=complex),
+        atol=1e-12,
+    )

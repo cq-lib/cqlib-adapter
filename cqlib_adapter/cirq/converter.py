@@ -81,14 +81,28 @@ def _ordered_qubits(
         raise AdapterConversionError(
             "Cirq qubit_order must contain every circuit qubit exactly once"
         )
+    if any(qubit.dimension != 2 for qubit in order):
+        raise AdapterConversionError("Cirq adapter supports two-level qubits (dimension=2) only")
     return tuple(order)
+
+
+def _is_odd_integer(value: Any) -> bool:
+    if cirq.is_parameterized(value):
+        return False
+    try:
+        numeric = complex(value)
+    except (TypeError, ValueError):
+        return False
+    return abs(numeric.imag) <= 1e-12 and bool(
+        np.isclose(numeric.real % 2, 1.0, rtol=0.0, atol=1e-12)
+    )
 
 
 def _unwrap(operation: cirq.Operation) -> cirq.Operation:
     return operation.untagged if isinstance(operation, cirq.TaggedOperation) else operation
 
 
-def _append_cqlib_gate(output: Any, operation: cirq.Operation, qubits: tuple[int, ...]) -> None:
+def _append_cqlib_gate(output: Any, operation: cirq.Operation, qubits: tuple[int, ...]) -> float:
     operation = _unwrap(operation)
     gate = operation.gate
     if gate is None:
@@ -104,23 +118,23 @@ def _append_cqlib_gate(output: Any, operation: cirq.Operation, qubits: tuple[int
     for gate_type, method in fixed.items():
         if isinstance(gate, gate_type):
             getattr(output, method)(qubits[0])
-            return
+            return 0.0
     if isinstance(gate, XYGate):
         output.xy(qubits[0], _numeric(gate.theta, operation=name))
-        return
+        return 0.0
     if isinstance(gate, XY2PGate):
         output.xy2p(qubits[0], _numeric(gate.phi, operation=name))
-        return
+        return 0.0
     if isinstance(gate, XY2MGate):
         output.xy2m(qubits[0], _numeric(gate.phi, operation=name))
-        return
+        return 0.0
     if isinstance(gate, RXYGate):
         output.rxy(
             qubits[0],
             _numeric(gate.theta, operation=name),
             _numeric(gate.phi, operation=name),
         )
-        return
+        return 0.0
     if isinstance(gate, cirq.FSimGate):
         output.fsim(
             qubits[0],
@@ -128,95 +142,119 @@ def _append_cqlib_gate(output: Any, operation: cirq.Operation, qubits: tuple[int
             _numeric(gate.theta, operation=name),
             _numeric(gate.phi, operation=name),
         )
-        return
+        return 0.0
     if isinstance(gate, cirq.IdentityGate):
         for qubit in qubits:
             output.i(qubit)
-        return
+        return 0.0
     if isinstance(gate, cirq.HPowGate):
         exponent = _numeric(gate.exponent, operation=name)
-        if not np.isclose(exponent % 2, 1):
+        if not np.isclose(exponent % 2, 1.0, rtol=0.0, atol=1e-12):
             raise AdapterConversionError("only odd-integer powers of Cirq H are supported")
         output.h(qubits[0])
-        return
+        return pi * exponent * float(gate.global_shift)
     if isinstance(gate, cirq.XPowGate):
         exponent = _numeric(gate.exponent, operation=name)
+        global_shift = float(gate.global_shift)
         angle = pi * exponent
-        if np.isclose(exponent, 1):
+        if np.isclose(exponent, 1.0, rtol=0.0, atol=1e-12):
             output.x(qubits[0])
-        elif np.isclose(exponent, 0.5):
+            return pi * exponent * global_shift
+        if np.isclose(exponent, 0.5, rtol=0.0, atol=1e-12):
             output.x2p(qubits[0])
-        elif np.isclose(exponent, -0.5):
+        elif np.isclose(exponent, -0.5, rtol=0.0, atol=1e-12):
             output.x2m(qubits[0])
         else:
             output.rx(qubits[0], angle)
-        return
+        return pi * exponent * (global_shift + 0.5)
     if isinstance(gate, cirq.YPowGate):
         exponent = _numeric(gate.exponent, operation=name)
+        global_shift = float(gate.global_shift)
         angle = pi * exponent
-        if np.isclose(exponent, 1):
+        if np.isclose(exponent, 1.0, rtol=0.0, atol=1e-12):
             output.y(qubits[0])
-        elif np.isclose(exponent, 0.5):
+            return pi * exponent * global_shift
+        if np.isclose(exponent, 0.5, rtol=0.0, atol=1e-12):
             output.y2p(qubits[0])
-        elif np.isclose(exponent, -0.5):
+        elif np.isclose(exponent, -0.5, rtol=0.0, atol=1e-12):
             output.y2m(qubits[0])
         else:
             output.ry(qubits[0], angle)
-        return
+        return pi * exponent * (global_shift + 0.5)
     if isinstance(gate, cirq.ZPowGate):
-        output.rz(qubits[0], pi * _numeric(gate.exponent, operation=name))
-        return
+        exponent = _numeric(gate.exponent, operation=name)
+        output.rz(qubits[0], pi * exponent)
+        return pi * exponent * (float(gate.global_shift) + 0.5)
     if isinstance(gate, cirq.PhasedXPowGate):
+        exponent = _numeric(gate.exponent, operation=name)
         output.rxy(
             qubits[0],
-            pi * _numeric(gate.exponent, operation=name),
+            pi * exponent,
             pi * _numeric(gate.phase_exponent, operation=name),
         )
-        return
+        return pi * exponent * (float(gate.global_shift) + 0.5)
+    if isinstance(gate, cirq.XXPowGate):
+        exponent = _numeric(gate.exponent, operation=name)
+        method = "pauli_rxx" if hasattr(output, "pauli_rxx") else "rxx"
+        getattr(output, method)(qubits[0], qubits[1], pi * exponent)
+        return pi * exponent * (float(gate.global_shift) + 0.5)
+    if isinstance(gate, cirq.YYPowGate):
+        exponent = _numeric(gate.exponent, operation=name)
+        method = "pauli_ryy" if hasattr(output, "pauli_ryy") else "ryy"
+        getattr(output, method)(qubits[0], qubits[1], pi * exponent)
+        return pi * exponent * (float(gate.global_shift) + 0.5)
+    if isinstance(gate, cirq.ZZPowGate):
+        exponent = _numeric(gate.exponent, operation=name)
+        method = "pauli_rzz" if hasattr(output, "pauli_rzz") else "rzz"
+        getattr(output, method)(qubits[0], qubits[1], pi * exponent)
+        return pi * exponent * (float(gate.global_shift) + 0.5)
     if isinstance(gate, cirq.CNotPowGate):
         exponent = _numeric(gate.exponent, operation=name)
-        if not np.isclose(exponent % 2, 1):
+        if not np.isclose(exponent % 2, 1.0, rtol=0.0, atol=1e-12):
             raise AdapterConversionError("only odd-integer powers of Cirq CNOT are supported")
         output.cx(*qubits)
-        return
+        return pi * exponent * float(gate.global_shift)
     if isinstance(gate, cirq.CZPowGate):
         exponent = _numeric(gate.exponent, operation=name)
-        if not np.isclose(exponent % 2, 1):
+        if not np.isclose(exponent % 2, 1.0, rtol=0.0, atol=1e-12):
             raise AdapterConversionError("only odd-integer powers of Cirq CZ are supported")
         output.cz(*qubits)
-        return
+        return pi * exponent * float(gate.global_shift)
     if isinstance(gate, cirq.SwapPowGate):
         exponent = _numeric(gate.exponent, operation=name)
-        if not np.isclose(exponent % 2, 1):
+        if not np.isclose(exponent % 2, 1.0, rtol=0.0, atol=1e-12):
             raise AdapterConversionError("only odd-integer powers of Cirq SWAP are supported")
         output.swap(*qubits)
-        return
+        return pi * exponent * float(gate.global_shift)
     if isinstance(gate, cirq.CCXPowGate):
         exponent = _numeric(gate.exponent, operation=name)
-        if not np.isclose(exponent % 2, 1):
+        if not np.isclose(exponent % 2, 1.0, rtol=0.0, atol=1e-12):
             raise AdapterConversionError("only odd-integer powers of Cirq TOFFOLI are supported")
         output.ccx(*qubits)
-        return
+        return pi * exponent * float(gate.global_shift)
     raise AdapterConversionError(f"unsupported Cirq gate {name!r}")
 
 
 def _is_directly_supported(operation: cirq.Operation) -> bool:
     operation = _unwrap(operation)
     gate = operation.gate
+    if isinstance(
+        gate,
+        cirq.HPowGate | cirq.CNotPowGate | cirq.CZPowGate | cirq.SwapPowGate | cirq.CCXPowGate,
+    ):
+        return _is_odd_integer(gate.exponent)
     return isinstance(
         gate,
         cirq.MeasurementGate
         | cirq.GlobalPhaseGate
         | cirq.IdentityGate
-        | cirq.HPowGate
         | cirq.XPowGate
         | cirq.YPowGate
         | cirq.ZPowGate
         | cirq.PhasedXPowGate
-        | cirq.CNotPowGate
-        | cirq.CZPowGate
-        | cirq.SwapPowGate
-        | cirq.CCXPowGate
+        | cirq.XXPowGate
+        | cirq.YYPowGate
+        | cirq.ZZPowGate
         | cirq.FSimGate
         | X2PGate
         | X2MGate
@@ -277,7 +315,6 @@ def cirq_to_cqlib(
     key_bits: dict[str, list[int]] = defaultdict(list)
     seen_keys: set[str] = set()
     measured_qubits: set[cirq.Qid] = set()
-    measurement_seen = False
     global_phase = 0.0
 
     try:
@@ -285,16 +322,10 @@ def cirq_to_cqlib(
             operation = _unwrap(raw_operation)
             gate = operation.gate
             if isinstance(gate, cirq.GlobalPhaseGate):
-                if measurement_seen:
-                    raise AdapterConversionError(
-                        f"global phase at operation index {index} occurs after measurement"
-                    )
                 phase = float(np.angle(complex(gate.coefficient)))
                 global_phase += phase
-                output.set_global_phase(global_phase)
                 continue
             if isinstance(gate, cirq.MeasurementGate):
-                measurement_seen = True
                 key = cirq.measurement_key_name(operation)
                 if key in seen_keys:
                     raise AdapterConversionError(
@@ -319,16 +350,20 @@ def cirq_to_cqlib(
                     slots.append(MeasurementSlot(qubit_ids[logical], classical, key))
                     key_bits[key].append(classical)
                 continue
-            if measurement_seen:
+            if any(qubit in measured_qubits for qubit in operation.qubits):
                 raise AdapterConversionError(
                     f"Cirq operation {operation!r} at index {index} occurs after measurement; "
                     "the Cirq adapter accepts final measurements only"
                 )
             qubits = tuple(wire_map[qubit] for qubit in operation.qubits)
-            _append_cqlib_gate(output, operation, qubits)
+            global_phase += _append_cqlib_gate(output, operation, qubits)
 
         if not slots:
             raise AdapterConversionError("Cirq sampler circuit must contain a final measurement")
+        if not np.isclose(global_phase, 0.0, rtol=0.0, atol=1e-12):
+            output.set_global_phase(global_phase)
+        else:
+            global_phase = 0.0
         output.validate()
         measurements = MeasurementMetadata(
             tuple(slots),
@@ -418,6 +453,12 @@ def _cqlib_gate(name: str, params: tuple[float, ...]) -> cirq.Gate:
     }
     if name in one_param and len(params) == 1:
         return one_param[name](params[0])
+    if name in {"rxx", "paulirxx", "pauli_rxx"} and len(params) == 1:
+        return cirq.XXPowGate(exponent=params[0] / np.pi, global_shift=-0.5)
+    if name in {"ryy", "pauliryy", "pauli_ryy"} and len(params) == 1:
+        return cirq.YYPowGate(exponent=params[0] / np.pi, global_shift=-0.5)
+    if name in {"rzz", "paulirzz", "pauli_rzz"} and len(params) == 1:
+        return cirq.ZZPowGate(exponent=params[0] / np.pi, global_shift=-0.5)
     if name == "rxy" and len(params) == 2:
         return RXYGate(*params)
     if name == "fsim" and len(params) == 2:
@@ -450,34 +491,52 @@ def cqlib_to_cirq(
         )
     except Exception as exc:
         raise AdapterConversionError(f"failed to convert cqlib global phase: {exc}") from exc
-    if not np.isclose(phase, 0.0):
+    if not np.isclose(phase, 0.0, rtol=0.0, atol=1e-12):
         output.append(cirq.global_phase_operation(np.exp(1j * phase)))
     measured: list[tuple[int, int]] = []
+    measured_qubits: set[int] = set()
     measurement_index = 0
     slots = metadata.measurements.slots if metadata is not None else ()
 
     for operation in circuit.operations:
         name, indices, params = _operation_parts(operation)
         if name in {"measure", "measure_bit"}:
+            if indices[0] in measured_qubits:
+                raise AdapterConversionError(
+                    f"repeated measurement on qubit {indices[0]} is not supported "
+                    "during Cirq conversion"
+                )
             classical = (
                 slots[measurement_index].classical_bit
                 if measurement_index < len(slots)
                 else measurement_index
             )
             measured.append((indices[0], classical))
+            measured_qubits.add(indices[0])
             measurement_index += 1
         elif name == "measure_bits":
             for index in indices:
+                if index in measured_qubits:
+                    raise AdapterConversionError(
+                        f"repeated measurement on qubit {index} is not supported "
+                        "during Cirq conversion"
+                    )
                 classical = (
                     slots[measurement_index].classical_bit
                     if measurement_index < len(slots)
                     else measurement_index
                 )
                 measured.append((index, classical))
+                measured_qubits.add(index)
                 measurement_index += 1
         elif name in {"barrier", "b"}:
             continue
         else:
+            if measured_qubits.intersection(indices):
+                raise AdapterConversionError(
+                    f"cqlib instruction {name!r} occurs after measurement; "
+                    "mid-circuit measurements are not supported during Cirq conversion"
+                )
             output.append(_cqlib_gate(name, params).on(*(qubits[index] for index in indices)))
 
     by_key: dict[str, list[tuple[int, int]]] = defaultdict(list)

@@ -68,10 +68,23 @@ _TWO_NO_PARAM = {
     "swap": "swap",
 }
 _TWO_ONE_PARAM = {
+    "rxx": "pauli_rxx",
+    "ryy": "pauli_ryy",
+    "rzz": "pauli_rzz",
+    "rzx": "pauli_rzx",
+    "crx": "crx",
+    "cry": "cry",
+    "crz": "crz",
+}
+_REVERSE_TWO_ONE_PARAM = {
     "rxx": "rxx",
     "ryy": "ryy",
     "rzz": "rzz",
     "rzx": "rzx",
+    "paulirxx": "rxx",
+    "pauliryy": "ryy",
+    "paulirzz": "rzz",
+    "paulirzx": "rzx",
     "crx": "crx",
     "cry": "cry",
     "crz": "crz",
@@ -126,7 +139,10 @@ def _append_cqlib_gate(
         getattr(output, _TWO_NO_PARAM[name])(qubits[0], qubits[1])
         return
     if name in _TWO_ONE_PARAM and len(qubits) == 2 and len(params) == 1:
-        getattr(output, _TWO_ONE_PARAM[name])(qubits[0], qubits[1], params[0])
+        method = _TWO_ONE_PARAM[name]
+        if not hasattr(output, method):
+            method = name
+        getattr(output, method)(qubits[0], qubits[1], params[0])
         return
     if name == "fsim" and len(qubits) == 2 and len(params) == 2:
         output.fsim(qubits[0], qubits[1], params[0], params[1])
@@ -165,8 +181,6 @@ def qiskit_to_cqlib(circuit: QuantumCircuit) -> TranslationBundle[CircuitLike]:
 
     try:
         phase = _numeric(circuit.global_phase, instruction="global_phase")
-        if phase:
-            output.set_global_phase(phase)
 
         for index, item in enumerate(circuit.data):
             operation = item.operation
@@ -211,14 +225,22 @@ def qiskit_to_cqlib(circuit: QuantumCircuit) -> TranslationBundle[CircuitLike]:
                 output.reset(qargs[0])
                 continue
             if name in {"global_phase", "gphase"} and not qargs:
-                output.set_global_phase(_numeric(operation.params[0], instruction=name))
+                if len(operation.params) != 1:
+                    raise AdapterConversionError(f"{name} must have one scalar parameter")
+                phase += _numeric(operation.params[0], instruction=name)
                 continue
 
             params = tuple(_numeric(value, instruction=name) for value in operation.params)
             _append_cqlib_gate(output, name=name, qubits=qargs, params=params)
 
+        if phase:
+            output.set_global_phase(phase)
         output.validate()
         register_sizes = {register.name: register.size for register in circuit.cregs}
+        creg_bit_indices = tuple(
+            (register.name, tuple(circuit.find_bit(bit).index for bit in register))
+            for register in circuit.cregs
+        )
         measurements = MeasurementMetadata(
             tuple(slots),
             circuit.num_clbits,
@@ -231,7 +253,10 @@ def qiskit_to_cqlib(circuit: QuantumCircuit) -> TranslationBundle[CircuitLike]:
             circuit_name=circuit.name,
             parameter_names=tuple(sorted(str(parameter) for parameter in circuit.parameters)),
             global_phase=phase,
-            extras={"qiskit_metadata": dict(circuit.metadata or {})},
+            extras={
+                "qiskit_metadata": dict(circuit.metadata or {}),
+                "qiskit_creg_bit_indices": creg_bit_indices,
+            },
         )
         return TranslationBundle(cast(CircuitLike, output), metadata)
     except AdapterConversionError:
@@ -314,8 +339,8 @@ def _append_qiskit_gate(
     if name in _TWO_NO_PARAM and len(qubits) == 2:
         getattr(output, name)(qubits[0], qubits[1])
         return
-    if name in _TWO_ONE_PARAM and len(qubits) == 2 and len(params) == 1:
-        getattr(output, name)(params[0], qubits[0], qubits[1])
+    if name in _REVERSE_TWO_ONE_PARAM and len(qubits) == 2 and len(params) == 1:
+        getattr(output, _REVERSE_TWO_ONE_PARAM[name])(params[0], qubits[0], qubits[1])
         return
     if name == "fsim" and len(qubits) == 2 and len(params) == 2:
         output.append(FSimGate(params[0], params[1]), list(qubits))
@@ -346,13 +371,51 @@ def cqlib_to_qiskit(
         metadata.measurements.num_classical_bits if metadata is not None else measurement_count
     )
 
-    if metadata is not None and metadata.measurements.register_sizes:
-        qreg = QuantumRegister(num_qubits, "q")
-        cregs = [
-            ClassicalRegister(size, name)
-            for name, size in metadata.measurements.register_sizes.items()
-        ]
-        output = QuantumCircuit(qreg, *cregs, name=metadata.circuit_name)
+    creg_bit_indices = (
+        metadata.extras.get("qiskit_creg_bit_indices") if metadata is not None else None
+    )
+    if metadata is not None and (metadata.measurements.register_sizes or creg_bit_indices):
+        creg_names = (
+            {name for name, _ in creg_bit_indices}
+            if creg_bit_indices
+            else set(metadata.measurements.register_sizes)
+        )
+        qreg_name = "q"
+        if qreg_name in creg_names:
+            suffix = 0
+            while f"q_{suffix}" in creg_names:
+                suffix += 1
+            qreg_name = f"q_{suffix}"
+        qreg = QuantumRegister(num_qubits, qreg_name)
+        if creg_bit_indices:
+            from qiskit.circuit import Clbit
+
+            all_clbits = [Clbit() for _ in range(num_clbits)]
+            output = QuantumCircuit(qreg, all_clbits, name=metadata.circuit_name)
+            for reg_name, bit_indices in creg_bit_indices:
+                output.add_register(
+                    ClassicalRegister(
+                        name=reg_name,
+                        bits=[all_clbits[bit_index] for bit_index in bit_indices],
+                    )
+                )
+        else:
+            cregs = [
+                ClassicalRegister(size, name)
+                for name, size in metadata.measurements.register_sizes.items()
+            ]
+            extra_clbits = num_clbits - sum(metadata.measurements.register_sizes.values())
+            if extra_clbits > 0:
+                from qiskit.circuit import Clbit
+
+                output = QuantumCircuit(
+                    qreg,
+                    *cregs,
+                    [Clbit() for _ in range(extra_clbits)],
+                    name=metadata.circuit_name,
+                )
+            else:
+                output = QuantumCircuit(qreg, *cregs, name=metadata.circuit_name)
     else:
         output = QuantumCircuit(
             num_qubits,

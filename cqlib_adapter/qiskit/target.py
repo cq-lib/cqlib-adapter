@@ -26,10 +26,24 @@ from .gates import qcis_instruction
 _ALIASES = {
     "ID": "I",
     "P": "PHASE",
+    "PAULI_RXX": "PAULIRXX",
+    "PAULI_RYY": "PAULIRYY",
+    "PAULI_RZZ": "PAULIRZZ",
+    "PAULI_RZX": "PAULIRZX",
 }
 _MEASURE_NAMES = {"M", "MEASURE", "MEASURE_BIT", "MEASURE_BITS"}
 _BARRIER_NAMES = {"B", "BARRIER"}
-_SYMMETRIC_TWO_QUBIT = {"CZ", "SWAP", "RXX", "RYY", "RZZ", "FSIM"}
+_SYMMETRIC_TWO_QUBIT = {
+    "CZ",
+    "SWAP",
+    "RXX",
+    "RYY",
+    "RZZ",
+    "PAULIRXX",
+    "PAULIRYY",
+    "PAULIRZZ",
+    "FSIM",
+}
 
 
 def _require_dense_qubits(device: NormalizedDevice) -> None:
@@ -51,7 +65,7 @@ def coupling_map_from_device(device: NormalizedDevice) -> CouplingMap:
 def _properties_for_gate(
     device: NormalizedDevice,
     gate: Any,
-) -> dict[tuple[int, ...] | None, None]:
+) -> dict[tuple[int, ...] | None, None] | None:
     num_qubits = int(gate.num_qubits)
     if num_qubits == 1:
         return {(qubit,): None for qubit in device.usable_qubits}
@@ -61,7 +75,7 @@ def _properties_for_gate(
         if name in _SYMMETRIC_TWO_QUBIT:
             edges |= {(target, source) for source, target in edges}
         if not edges:
-            return {None: None}
+            return None
         return {edge: None for edge in sorted(edges)}
     return {None: None}
 
@@ -102,9 +116,12 @@ def target_from_device(device: NormalizedDevice) -> Target:
             ) from exc
         if instruction.name in added:
             continue
+        properties = _properties_for_gate(device, instruction)
+        if properties is None:
+            continue
         target.add_instruction(
             instruction,
-            _properties_for_gate(device, instruction),
+            properties,
         )
         added.add(instruction.name)
 

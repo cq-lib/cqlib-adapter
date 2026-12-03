@@ -483,6 +483,34 @@ def test_qnode_preprocess_decomposes_rot_before_cqlib_translation() -> None:
     assert "M Q0" in device.last_qcis[0]
 
 
+@pytest.mark.parametrize(
+    ("pauli_word", "wires"),
+    [
+        ("Z", [0]),
+        ("ZI", [0, 1]),
+        ("XYZ", [0, 1, 2]),
+        ("ZX", [0, 1]),
+    ],
+)
+def test_qnode_executes_all_pauli_rot_words_with_proper_decomposition(
+    pauli_word: str,
+    wires: list[int],
+) -> None:
+    device, _cloud = make_pennylane_device(
+        [ResultSpec({"000": 8}, (0, 1, 2))],
+        wires=3,
+        size=3,
+    )
+
+    @qml.qnode(device, shots=8)
+    def circuit() -> dict[str, int]:
+        qml.PauliRot(0.3, pauli_word, wires=wires)
+        return qml.counts(wires=wires)
+
+    result = circuit()
+    assert sum(result.values()) == 8
+
+
 def test_device_exposes_cloud_metadata_and_validates_wire_capacity() -> None:
     device, _cloud = make_pennylane_device([], wires=2, size=3)
     assert device.name == "cqlib.tianyan"

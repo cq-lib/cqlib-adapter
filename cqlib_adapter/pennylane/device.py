@@ -34,12 +34,17 @@ from cqlib_adapter.common import (
     require_positive_finite,
 )
 
-from .converter import SUPPORTED_OPERATION_NAMES, pennylane_to_cqlib, supports_measurement
+from .converter import (
+    SUPPORTED_OPERATION_NAMES,
+    pennylane_to_cqlib,
+    supports_measurement,
+    supports_operation,
+)
 from .execution import PennyLaneExecution
 
 
 def _supports_operation(operation: Any) -> bool:
-    return str(operation.name) in SUPPORTED_OPERATION_NAMES
+    return supports_operation(operation)
 
 
 def _sample_measurement(measurement: Any) -> bool:

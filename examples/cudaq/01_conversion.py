@@ -39,11 +39,17 @@ def bell_without_mz() -> None:
     x.ctrl(qubits[0], qubits[1])  # noqa: F821
 
 
+def count_measurement_instructions(qcis: str) -> int:
+    return sum(
+        1 for line in qcis.splitlines() if (parts := line.strip().split()) and parts[0] == "M"
+    )
+
+
 def main() -> None:
     bundle = cudaq_to_cqlib(bell_without_mz)
     artifact = compile_cudaq_kernel(
         bell_without_mz,
-        options=CompilationOptions(target_basis=NATIVE_BASIS, seed=31),
+        options=CompilationOptions(target_basis=NATIVE_BASIS),
     )
 
     print("source IR:", bundle.metadata.extras["source_ir"])
@@ -53,7 +59,7 @@ def main() -> None:
     print("Tianyan-compatible QCIS:\n", artifact.qcis)
     if bundle.metadata.extras["source_ir"] != "quake":
         raise AssertionError("adapter did not use the direct Quake conversion path")
-    if artifact.qcis.count("M Q") != 2:
+    if count_measurement_instructions(artifact.qcis) != 2:
         raise AssertionError("adapter did not add final measurement of both qubits")
     print("PASS: CUDA-Q -> Quake MLIR -> cqlib -> QCIS conversion succeeded.")
 

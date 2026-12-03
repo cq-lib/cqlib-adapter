@@ -115,6 +115,17 @@ class CircuitCompiler:
     """Compile translated cqlib circuits into validated QCIS executables."""
 
     _DIRECTIVES = frozenset({"MEASURE", "BARRIER", "RESET", "DELAY", "CLASSICAL_CONTROL"})
+    _BASIS_ALIAS_GROUPS = (
+        frozenset({"RXX", "PAULIRXX", "PAULI_RXX"}),
+        frozenset({"RYY", "PAULIRYY", "PAULI_RYY"}),
+        frozenset({"RZZ", "PAULIRZZ", "PAULI_RZZ"}),
+        frozenset({"RZX", "PAULIRZX", "PAULI_RZX"}),
+        frozenset({"PAULIRXY", "PAULI_RXY"}),
+        frozenset({"PAULIRXZ", "PAULI_RXZ"}),
+        frozenset({"PAULIRYX", "PAULI_RYX"}),
+        frozenset({"PAULIRYZ", "PAULI_RYZ"}),
+        frozenset({"PAULIRZY", "PAULI_RZY"}),
+    )
     # A topology is a directed graph.  Only operations with an actual
     # two-qubit interaction require an edge, and a control/target gate cannot
     # use the reverse edge.  The circuit IR does not expose instruction arity
@@ -128,6 +139,12 @@ class CircuitCompiler:
             "RXX",
             "RYY",
             "RZZ",
+            "PAULIRXX",
+            "PAULIRYY",
+            "PAULIRZZ",
+            "PAULI_RXX",
+            "PAULI_RYY",
+            "PAULI_RZZ",
             "FSIM",
         }
     )
@@ -140,6 +157,18 @@ class CircuitCompiler:
             "CRY",
             "CRZ",
             "RZX",
+            "PAULIRZX",
+            "PAULI_RZX",
+            "PAULIRXY",
+            "PAULI_RXY",
+            "PAULIRXZ",
+            "PAULI_RXZ",
+            "PAULIRYX",
+            "PAULI_RYX",
+            "PAULIRYZ",
+            "PAULI_RYZ",
+            "PAULIRZY",
+            "PAULI_RZY",
         }
     )
 
@@ -230,6 +259,9 @@ class CircuitCompiler:
         if target_basis is None:
             return
         allowed = set(target_basis) | self._DIRECTIVES
+        for group in self._BASIS_ALIAS_GROUPS:
+            if allowed.intersection(group):
+                allowed.update(group)
         unsupported = sorted(
             {
                 name

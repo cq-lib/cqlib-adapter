@@ -209,6 +209,24 @@ class FSimGate(Gate):
     ) -> None:
         super().__init__("fsim", 2, [theta, phi], label=label)
 
+    def __array__(self, dtype: Any = None, copy: bool | None = None) -> Any:
+        import numpy as np
+
+        theta = float(self.params[0])
+        phi = float(self.params[1])
+        cos = np.cos(theta)
+        isin = -1j * np.sin(theta)
+        matrix = np.array(
+            [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, cos, isin, 0.0],
+                [0.0, isin, cos, 0.0],
+                [0.0, 0.0, 0.0, np.exp(-1j * phi)],
+            ],
+            dtype=complex if dtype is None else dtype,
+        )
+        return np.array(matrix, dtype=matrix.dtype, copy=bool(copy)) if copy is not None else matrix
+
     def inverse(self, annotated: bool = False) -> FSimGate:
         del annotated
         return FSimGate(-self.params[0], -self.params[1], label=self.label)
@@ -246,6 +264,10 @@ def qcis_instruction(name: str) -> Any:
         "RYY": RYYGate(theta),
         "RZZ": RZZGate(theta),
         "RZX": RZXGate(theta),
+        "PAULIRXX": RXXGate(theta),
+        "PAULIRYY": RYYGate(theta),
+        "PAULIRZZ": RZZGate(theta),
+        "PAULIRZX": RZXGate(theta),
         "RXY": RXYGate(theta, phi),
         "XY": XYGate(theta),
         "X2P": X2PGate(),
