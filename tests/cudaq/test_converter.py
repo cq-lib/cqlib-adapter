@@ -259,3 +259,67 @@ def test_builder_argument_count_is_validated() -> None:
 
     with pytest.raises(AdapterConversionError, match="expects 1 arguments, received 0"):
         cudaq_to_cqlib(builder)
+
+
+@cudaq.kernel
+def negated_control_x() -> None:
+    qubits = cudaq.qvector(2)
+    x.ctrl(~qubits[0], qubits[1])  # noqa: F821
+    mz(qubits)  # noqa: F821
+
+
+@cudaq.kernel
+def out_of_order_measurements() -> None:
+    qubits = cudaq.qvector(3)
+    x(qubits[0])  # noqa: F821
+    mz(qubits[1])  # noqa: F821
+    mz(qubits[0])  # noqa: F821
+    mz(qubits[2])  # noqa: F821
+
+
+def test_negated_control_wraps_control_qubit_with_x() -> None:
+    from cqlib_adapter.cudaq.quake_translator import _attribute_value
+
+    assert _attribute_value(True) is True
+    assert _attribute_value(False) is False
+    assert _attribute_value("True") is True
+    assert _attribute_value("false") is False
+
+    bundle = cudaq_to_cqlib(negated_control_x)
+
+    assert operation_names(bundle.circuit) == ["X", "CX", "X", "measure_bit", "measure_bit"]
+    ops = [str(operation) for operation in bundle.circuit.operations[:3]]
+    assert ops == ["X Q0", "CX Q0 Q1", "X Q0"]
+
+
+def test_out_of_order_measurements_preserve_allocation_bit_order() -> None:
+    bundle = cudaq_to_cqlib(out_of_order_measurements)
+
+    assert bundle.metadata.extras["measured_qubits"] == (0, 1, 2)
+    assert [
+        (slot.logical_qubit, slot.classical_bit) for slot in bundle.metadata.measurements.slots
+    ] == [
+        ("q0", 0),
+        ("q1", 1),
+        ("q2", 2),
+    ]
+
+
+@cudaq.kernel
+def partial_negated_ccx_and_mixed_out_of_order_measurements() -> None:
+    qubits = cudaq.qvector(3)
+    x.ctrl(~qubits[0], qubits[1], qubits[2])  # noqa: F821
+    my(qubits[2])  # noqa: F821
+    mx(qubits[0])  # noqa: F821
+
+
+def test_partial_negated_ccx_and_mixed_basis_out_of_order_partial_measurements() -> None:
+    bundle = cudaq_to_cqlib(partial_negated_ccx_and_mixed_out_of_order_measurements)
+
+    assert [str(op) for op in bundle.circuit.operations[:3]] == [
+        "X Q0",
+        "CCX Q0 Q1 Q2",
+        "X Q0",
+    ]
+    assert bundle.metadata.extras["measured_qubits"] == (0, 2)
+    assert bundle.metadata.extras["measurement_bases"] == ("X", "Y")

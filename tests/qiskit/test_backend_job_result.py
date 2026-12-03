@@ -181,6 +181,53 @@ def test_multiple_classical_registers_use_qiskit_display_order() -> None:
     assert result.results[0].header["creg_sizes"] == [["left", 1], ["right", 1]]
 
 
+def test_mixed_register_and_standalone_clbit_preserves_full_counts_and_memory() -> None:
+    from qiskit.circuit import ClassicalRegister, Clbit
+
+    backend, _ = make_qiskit_backend(
+        [ResultSpec({"10": 100, "11": 100}, (0, 1))],
+        size=2,
+    )
+    circuit = QuantumCircuit(2)
+    standalone = Clbit()
+    creg = ClassicalRegister(1, "c")
+    circuit.add_bits([standalone])
+    circuit.add_register(creg)
+    circuit.h(0)
+    circuit.x(1)
+    circuit.measure(0, standalone)
+    circuit.measure(1, creg[0])
+
+    result = backend.run(circuit, shots=200).result()
+
+    assert result.get_counts() == {"10": 100, "11": 100}
+    assert len(result.get_memory()) == 200
+    assert set(result.get_memory()) == {"10", "11"}
+    assert "creg_sizes" not in result.results[0].header
+
+
+def test_sampler_rejects_non_contiguous_classical_register() -> None:
+    from qiskit.circuit import ClassicalRegister, Clbit
+
+    backend, _ = make_qiskit_backend(
+        [ResultSpec({"010": 5}, (0, 1, 2))],
+        size=3,
+    )
+    b0, b1, b2 = Clbit(), Clbit(), Clbit()
+    circuit = QuantumCircuit(3)
+    circuit.add_bits([b0, b1, b2])
+    circuit.add_register(ClassicalRegister(name="split", bits=[b0, b2]))
+    circuit.x(1)
+    circuit.measure([0, 1, 2], [b0, b1, b2])
+
+    with pytest.raises(AdapterConversionError, match="non-contiguous"):
+        TianyanSampler(backend).run([circuit], shots=5)
+    with pytest.raises(AdapterConversionError, match="non-contiguous"):
+        TianyanSampler(backend).run([(circuit,)], shots=5)
+    with pytest.raises(AdapterConversionError, match="non-contiguous"):
+        TianyanSampler(backend).run([[circuit]], shots=5)
+
+
 def test_job_submit_and_cancel_follow_immediate_submission_contract() -> None:
     backend, _ = make_qiskit_backend(
         [ResultSpec({"0": 1}, (0,), status_ready=True)],

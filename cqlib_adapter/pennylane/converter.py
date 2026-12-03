@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 from importlib import import_module
+from math import pi
 from typing import Any, cast
 
 import pennylane as qml
@@ -96,12 +97,23 @@ _OBSERVABLE_BASES = {
     "PauliY": "Y",
     "PauliZ": "Z",
 }
+_PAULI_ROT_TWO_QUBIT = {
+    "XX": "pauli_rxx",
+    "XY": "pauli_rxy",
+    "XZ": "pauli_rxz",
+    "YX": "pauli_ryx",
+    "YY": "pauli_ryy",
+    "YZ": "pauli_ryz",
+    "ZX": "pauli_rzx",
+    "ZY": "pauli_rzy",
+    "ZZ": "pauli_rzz",
+}
 SUPPORTED_OPERATION_NAMES = frozenset(
     set(_SINGLE_NO_PARAM)
     | set(_SINGLE_ONE_PARAM)
     | set(_TWO_NO_PARAM)
     | set(_TWO_ONE_PARAM)
-    | {"RXY", "FSim", "Toffoli", "Barrier", "GlobalPhase"}
+    | {"RXY", "FSim", "Toffoli", "Barrier", "GlobalPhase", "PauliRot"}
 )
 
 
@@ -166,6 +178,22 @@ def _measurement_basis_requirements(
                 )
             requirements[wire] = basis
     return requirements
+
+
+def supports_operation(operation: Any) -> bool:
+    """Return whether one PennyLane operation is directly supported without decomposition."""
+
+    name = str(operation.name)
+    if name not in SUPPORTED_OPERATION_NAMES:
+        return False
+    if name == "PauliRot":
+        pauli_word = str(operation.hyperparameters.get("pauli_word", "")).upper()
+        return (
+            pauli_word in _PAULI_ROT_TWO_QUBIT
+            and len(operation.wires) == 2
+            and len(operation.data) == 1
+        )
+    return True
 
 
 def supports_measurement(measurement: Any) -> bool:
@@ -259,11 +287,32 @@ def pennylane_to_cqlib(
                 output.barrier(list(qubits))
                 continue
             if name == "GlobalPhase":
-                if qubits or len(params) != 1:
+                if len(params) != 1:
                     raise AdapterConversionError("GlobalPhase must have one scalar parameter")
                 # PennyLane GlobalPhase(phi) is exp(-i * phi); cqlib uses exp(+i * phi).
                 global_phase -= params[0]
                 continue
+            if name == "PauliRot":
+                pauli_word = str(operation.hyperparameters.get("pauli_word", "")).upper()
+                method = _PAULI_ROT_TWO_QUBIT.get(pauli_word)
+                if method is None or len(qubits) != 2 or len(params) != 1:
+                    raise AdapterConversionError(
+                        f"operation at index {index}: unsupported PennyLane PauliRot "
+                        f"{pauli_word!r} on {len(qubits)} wires"
+                    )
+                if not hasattr(output, method):
+                    fallback = method.removeprefix("pauli_")
+                    if not hasattr(output, fallback):
+                        raise AdapterConversionError(
+                            f"operation at index {index}: cqlib does not support {method}"
+                        )
+                    method = fallback
+                getattr(output, method)(qubits[0], qubits[1], params[0])
+                continue
+            if name == "SX":
+                global_phase += pi / 4
+            elif name == "Adjoint(SX)":
+                global_phase -= pi / 4
             try:
                 _append_cqlib_operation(output, name=name, qubits=qubits, params=params)
             except AdapterConversionError as exc:
@@ -366,9 +415,27 @@ def _pennylane_operation(name: str, qubits: tuple[Any, ...], params: tuple[float
         "paulirxx": qml.IsingXX,
         "pauliryy": qml.IsingYY,
         "paulirzz": qml.IsingZZ,
+        "pauli_rxx": qml.IsingXX,
+        "pauli_ryy": qml.IsingYY,
+        "pauli_rzz": qml.IsingZZ,
         "crx": qml.CRX,
         "cry": qml.CRY,
         "crz": qml.CRZ,
+    }
+    reverse_pauli_rot = {
+        "rzx": "ZX",
+        "paulirzx": "ZX",
+        "pauli_rzx": "ZX",
+        "paulirxy": "XY",
+        "pauli_rxy": "XY",
+        "paulirxz": "XZ",
+        "pauli_rxz": "XZ",
+        "pauliryx": "YX",
+        "pauli_ryx": "YX",
+        "pauliryz": "YZ",
+        "pauli_ryz": "YZ",
+        "paulirzy": "ZY",
+        "pauli_rzy": "ZY",
     }
     if name in no_param and len(qubits) == 1 and not params:
         return no_param[name](wires=qubits)
@@ -382,8 +449,8 @@ def _pennylane_operation(name: str, qubits: tuple[Any, ...], params: tuple[float
         return RXY(*params, wires=qubits)
     if name in two_no_param and len(qubits) == 2 and not params:
         return two_no_param[name](wires=qubits)
-    if name in {"rzx", "paulirzx"} and len(qubits) == 2 and len(params) == 1:
-        return qml.PauliRot(params[0], "ZX", wires=qubits)
+    if name in reverse_pauli_rot and len(qubits) == 2 and len(params) == 1:
+        return qml.PauliRot(params[0], reverse_pauli_rot[name], wires=qubits)
     if name in two_one_param and len(qubits) == 2 and len(params) == 1:
         return two_one_param[name](params[0], wires=qubits)
     if name == "fsim" and len(qubits) == 2 and len(params) == 2:
@@ -421,16 +488,29 @@ def cqlib_to_pennylane(
         operations.append(qml.GlobalPhase(-phase))
 
     measured: list[Any] = []
+    measured_indices: set[int] = set()
     for operation in circuit.operations:
         name, indices, params = _operation_parts(operation)
         wires = tuple(wire_order[index] if index < len(wire_order) else index for index in indices)
         if name in {"measure", "measure_bit", "measure_bits"}:
-            measured.extend(wire for wire in wires if wire not in measured)
+            for index, wire in zip(indices, wires, strict=True):
+                if index in measured_indices:
+                    raise AdapterConversionError(
+                        f"repeated measurement on qubit {index} is not supported "
+                        "during PennyLane conversion"
+                    )
+                measured_indices.add(index)
+                measured.append(wire)
         elif name in {"barrier", "b"}:
             operations.append(qml.Barrier(wires=wires, only_visual=True))
         elif name == "reset":
             raise AdapterConversionError("cqlib reset conversion is not supported")
         else:
+            if measured_indices.intersection(indices):
+                raise AdapterConversionError(
+                    f"cqlib instruction {name!r} occurs after measurement; "
+                    "mid-circuit measurements are not supported during PennyLane conversion"
+                )
             operations.append(_pennylane_operation(name, wires, params))
     result_wires = measured or list(wire_order)
     measurement_name = measurement.strip().lower()
@@ -451,4 +531,5 @@ __all__ = [
     "cqlib_to_pennylane",
     "pennylane_to_cqlib",
     "supports_measurement",
+    "supports_operation",
 ]

@@ -326,3 +326,67 @@ def test_ising_two_qubit_rotations_roundtrip_with_cqlib_pauli_names() -> None:
     rzx_restored = cqlib_to_pennylane(rzx_circuit, shots=10)
     assert [op.name for op in rzx_restored.operations] == ["PauliRot"]
     assert tuple(rzx_restored.operations[0].data) == pytest.approx((0.4,))
+
+
+def test_reverse_conversion_rejects_mid_circuit_measurement() -> None:
+    from cqlib import Circuit
+
+    circuit = Circuit(1)
+    circuit.x(0)
+    circuit.measure(0)
+    circuit.x(0)
+
+    with pytest.raises(AdapterConversionError, match="mid-circuit measurements are not supported"):
+        cqlib_to_pennylane(circuit, shots=10)
+
+
+def test_wired_global_phase_pauli_rot_and_sx_exact_unitary() -> None:
+    from cqlib import Circuit
+
+    tape = QuantumScript(
+        [
+            qml.GlobalPhase(0.2, wires=[0]),
+            qml.SX(wires=0),
+            qml.PauliRot(0.4, "ZX", wires=(0, 1)),
+        ],
+        [qml.counts(wires=(0, 1))],
+        shots=10,
+    )
+
+    bundle = pennylane_to_cqlib(tape, wire_order=(0, 1))
+    restored = cqlib_to_pennylane(bundle.circuit, metadata=bundle.metadata, shots=10)
+
+    np.testing.assert_allclose(
+        qml.matrix(restored, wire_order=[0, 1]),
+        qml.matrix(tape, wire_order=[0, 1]),
+        atol=1e-12,
+    )
+
+    # Also verify exact match against cqlib.to_matrix() (accounting for LE vs BE)
+    no_meas = Circuit(2)
+    no_meas.set_global_phase(bundle.circuit.global_phase.evaluate())
+    for op in bundle.circuit.operations:
+        if op.instruction.instruction.name.lower() != "measure_bit":
+            no_meas.append(op)
+    mat_pl = (
+        qml.matrix(tape, wire_order=[0, 1]).reshape(2, 2, 2, 2).transpose(1, 0, 3, 2).reshape(4, 4)
+    )
+    np.testing.assert_allclose(np.array(no_meas.to_matrix(), dtype=complex), mat_pl, atol=1e-12)
+
+
+@pytest.mark.parametrize("word", ["XX", "XY", "XZ", "YX", "YY", "YZ", "ZX", "ZY", "ZZ"])
+def test_all_two_qubit_pauli_rot_words_roundtrip_exact_unitary(word: str) -> None:
+    tape = QuantumScript(
+        [qml.PauliRot(0.37, word, wires=(0, 1))],
+        [qml.counts(wires=(0, 1))],
+        shots=10,
+    )
+    bundle = pennylane_to_cqlib(tape, wire_order=(0, 1))
+    restored = cqlib_to_pennylane(bundle.circuit, metadata=bundle.metadata, shots=10)
+
+    np.testing.assert_allclose(
+        qml.matrix(restored, wire_order=[0, 1]),
+        qml.matrix(tape, wire_order=[0, 1]),
+        rtol=0.0,
+        atol=1e-12,
+    )

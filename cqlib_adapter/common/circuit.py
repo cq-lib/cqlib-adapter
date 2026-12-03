@@ -107,8 +107,8 @@ class MeasurementMetadata:
             for name, size in self.register_sizes.items()
         ):
             raise ValueError("register names must be non-empty and sizes non-negative")
-        if self.register_sizes and sum(self.register_sizes.values()) != self.num_classical_bits:
-            raise ValueError("register sizes must sum to num_classical_bits")
+        if self.register_sizes and sum(self.register_sizes.values()) > self.num_classical_bits:
+            raise ValueError("register sizes must not exceed num_classical_bits")
         object.__setattr__(self, "register_sizes", _frozen(self.register_sizes))
 
     @classmethod

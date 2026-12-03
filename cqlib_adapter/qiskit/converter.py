@@ -237,6 +237,10 @@ def qiskit_to_cqlib(circuit: QuantumCircuit) -> TranslationBundle[CircuitLike]:
             output.set_global_phase(phase)
         output.validate()
         register_sizes = {register.name: register.size for register in circuit.cregs}
+        creg_bit_indices = tuple(
+            (register.name, tuple(circuit.find_bit(bit).index for bit in register))
+            for register in circuit.cregs
+        )
         measurements = MeasurementMetadata(
             tuple(slots),
             circuit.num_clbits,
@@ -249,7 +253,10 @@ def qiskit_to_cqlib(circuit: QuantumCircuit) -> TranslationBundle[CircuitLike]:
             circuit_name=circuit.name,
             parameter_names=tuple(sorted(str(parameter) for parameter in circuit.parameters)),
             global_phase=phase,
-            extras={"qiskit_metadata": dict(circuit.metadata or {})},
+            extras={
+                "qiskit_metadata": dict(circuit.metadata or {}),
+                "qiskit_creg_bit_indices": creg_bit_indices,
+            },
         )
         return TranslationBundle(cast(CircuitLike, output), metadata)
     except AdapterConversionError:
@@ -364,13 +371,51 @@ def cqlib_to_qiskit(
         metadata.measurements.num_classical_bits if metadata is not None else measurement_count
     )
 
-    if metadata is not None and metadata.measurements.register_sizes:
-        qreg = QuantumRegister(num_qubits, "q")
-        cregs = [
-            ClassicalRegister(size, name)
-            for name, size in metadata.measurements.register_sizes.items()
-        ]
-        output = QuantumCircuit(qreg, *cregs, name=metadata.circuit_name)
+    creg_bit_indices = (
+        metadata.extras.get("qiskit_creg_bit_indices") if metadata is not None else None
+    )
+    if metadata is not None and (metadata.measurements.register_sizes or creg_bit_indices):
+        creg_names = (
+            {name for name, _ in creg_bit_indices}
+            if creg_bit_indices
+            else set(metadata.measurements.register_sizes)
+        )
+        qreg_name = "q"
+        if qreg_name in creg_names:
+            suffix = 0
+            while f"q_{suffix}" in creg_names:
+                suffix += 1
+            qreg_name = f"q_{suffix}"
+        qreg = QuantumRegister(num_qubits, qreg_name)
+        if creg_bit_indices:
+            from qiskit.circuit import Clbit
+
+            all_clbits = [Clbit() for _ in range(num_clbits)]
+            output = QuantumCircuit(qreg, all_clbits, name=metadata.circuit_name)
+            for reg_name, bit_indices in creg_bit_indices:
+                output.add_register(
+                    ClassicalRegister(
+                        name=reg_name,
+                        bits=[all_clbits[bit_index] for bit_index in bit_indices],
+                    )
+                )
+        else:
+            cregs = [
+                ClassicalRegister(size, name)
+                for name, size in metadata.measurements.register_sizes.items()
+            ]
+            extra_clbits = num_clbits - sum(metadata.measurements.register_sizes.values())
+            if extra_clbits > 0:
+                from qiskit.circuit import Clbit
+
+                output = QuantumCircuit(
+                    qreg,
+                    *cregs,
+                    [Clbit() for _ in range(extra_clbits)],
+                    name=metadata.circuit_name,
+                )
+            else:
+                output = QuantumCircuit(qreg, *cregs, name=metadata.circuit_name)
     else:
         output = QuantumCircuit(
             num_qubits,
