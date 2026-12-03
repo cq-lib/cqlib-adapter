@@ -387,17 +387,17 @@ def test_interleaved_global_phase_gates_preserve_exact_unitary() -> None:
     np.testing.assert_allclose(Operator(restored).data, Operator(circuit).data, atol=1e-12)
 
 
-def test_target_basis_accepts_legacy_rxx_alias_with_cqlib_2() -> None:
+def test_target_basis_accepts_legacy_rxx_and_pauli_rxx_aliases_with_cqlib_2() -> None:
     circuit = QuantumCircuit(2, 2)
     circuit.rxx(0.2, 0, 1)
     circuit.measure([0, 1], [0, 1])
 
-    artifact = compile_qiskit_circuit(
-        circuit,
-        options=CompilationOptions(target_basis=("RXX",)),
-    )
-
-    assert artifact.qcis
+    for alias in ("RXX", "PAULIRXX", "PAULI_RXX"):
+        artifact = compile_qiskit_circuit(
+            circuit,
+            options=CompilationOptions(target_basis=(alias,)),
+        )
+        assert artifact.qcis
 
 
 def test_classical_register_with_standalone_clbit_and_q_named_creg_roundtrip() -> None:
@@ -415,6 +415,33 @@ def test_classical_register_with_standalone_clbit_and_q_named_creg_roundtrip() -
     assert restored.num_clbits == 2
     assert [(reg.name, reg.size) for reg in restored.cregs] == [("q", 1)]
     assert restored.qregs[0].name != "q"
+    assert [restored.find_bit(bit).index for bit in restored.cregs[0]] == [0]
+
+    # Standalone Clbit placed BEFORE ClassicalRegister must keep its exact index.
+    leading = QuantumCircuit(2)
+    standalone = Clbit()
+    creg = ClassicalRegister(1, "c")
+    leading.add_bits([standalone])
+    leading.add_register(creg)
+    leading.x(0)
+    leading.measure(0, standalone)
+    leading.measure(1, creg[0])
+
+    leading_bundle = qiskit_to_cqlib(leading)
+    leading_restored = cqlib_to_qiskit(leading_bundle.circuit, metadata=leading_bundle.metadata)
+
+    assert leading_restored.num_clbits == 2
+    assert [leading_restored.find_bit(bit).index for bit in leading_restored.cregs[0]] == [1]
+    assert leading_restored.find_bit(leading_restored.clbits[0]).registers == []
+    measures = [
+        (
+            leading_restored.find_bit(inst.qubits[0]).index,
+            leading_restored.find_bit(inst.clbits[0]).index,
+        )
+        for inst in leading_restored.data
+        if inst.operation.name == "measure"
+    ]
+    assert measures == [(0, 0), (1, 1)]
 
 
 def test_fsim_gate_supports_qiskit_operator_and_matches_cqlib_matrix() -> None:

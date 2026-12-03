@@ -26,6 +26,10 @@ from .gates import qcis_instruction
 _ALIASES = {
     "ID": "I",
     "P": "PHASE",
+    "PAULI_RXX": "PAULIRXX",
+    "PAULI_RYY": "PAULIRYY",
+    "PAULI_RZZ": "PAULIRZZ",
+    "PAULI_RZX": "PAULIRZX",
 }
 _MEASURE_NAMES = {"M", "MEASURE", "MEASURE_BIT", "MEASURE_BITS"}
 _BARRIER_NAMES = {"B", "BARRIER"}

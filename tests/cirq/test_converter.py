@@ -227,11 +227,22 @@ def test_cirq_preserves_small_angle_deviations_and_decomposes_xx_yy_zz_pow() -> 
 
     for gate in (
         cirq.XXPowGate(exponent=0.3),
+        cirq.XXPowGate(exponent=0.3, global_shift=-0.5 + 1e-9),
         cirq.YYPowGate(exponent=0.3),
         cirq.ZZPowGate(exponent=0.3),
     ):
+        source = cirq.Circuit(gate.on(q0, q1))
         bundle = cirq_to_cqlib(cirq.Circuit(gate.on(q0, q1), cirq.measure(q0, q1, key="m")))
-        assert len(bundle.circuit.operations) >= 2
+        restored = cqlib_to_cirq(bundle.circuit, metadata=bundle.metadata)
+        restored_unitary = cirq.Circuit(
+            op for op in restored.all_operations() if not cirq.is_measurement(op)
+        )
+        np.testing.assert_allclose(
+            cirq.unitary(restored_unitary),
+            cirq.unitary(source),
+            rtol=0.0,
+            atol=1e-12,
+        )
 
 
 def test_cirq_preserves_global_shift_exact_unitary_for_pow_gates() -> None:

@@ -164,3 +164,25 @@ def test_target_omits_two_qubit_gates_when_device_has_no_couplings() -> None:
 
     assert "rz" in target.operation_names
     assert "cz" not in target.operation_names
+
+
+def test_target_accepts_underscore_pauli_rotation_aliases() -> None:
+    config = Device.line("pauli-aliases", 2)
+    device = NormalizedDevice(
+        name="pauli-aliases",
+        display_name="Pauli aliases",
+        num_qubits=2,
+        qubits=(0, 1),
+        native_gates=("RZ", "PAULI_RXX", "PAULI_RYY", "PAULI_RZZ", "PAULI_RZX"),
+        couplings=(Coupling(0, 1),),
+        usable_qubits=(0, 1),
+        invalid_qubits=(),
+        status=DeviceStatus.RUNNING,
+        toll=DeviceToll.FREE,
+        available=True,
+        cqlib_device=config,
+    )
+
+    target = target_from_device(device)
+
+    assert {"rz", "rxx", "ryy", "rzz", "rzx"} <= set(target.operation_names)

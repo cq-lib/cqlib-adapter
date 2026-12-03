@@ -453,6 +453,12 @@ def _cqlib_gate(name: str, params: tuple[float, ...]) -> cirq.Gate:
     }
     if name in one_param and len(params) == 1:
         return one_param[name](params[0])
+    if name in {"rxx", "paulirxx", "pauli_rxx"} and len(params) == 1:
+        return cirq.XXPowGate(exponent=params[0] / np.pi, global_shift=-0.5)
+    if name in {"ryy", "pauliryy", "pauli_ryy"} and len(params) == 1:
+        return cirq.YYPowGate(exponent=params[0] / np.pi, global_shift=-0.5)
+    if name in {"rzz", "paulirzz", "pauli_rzz"} and len(params) == 1:
+        return cirq.ZZPowGate(exponent=params[0] / np.pi, global_shift=-0.5)
     if name == "rxy" and len(params) == 2:
         return RXYGate(*params)
     if name == "fsim" and len(params) == 2:
@@ -485,7 +491,7 @@ def cqlib_to_cirq(
         )
     except Exception as exc:
         raise AdapterConversionError(f"failed to convert cqlib global phase: {exc}") from exc
-    if not np.isclose(phase, 0.0):
+    if not np.isclose(phase, 0.0, rtol=0.0, atol=1e-12):
         output.append(cirq.global_phase_operation(np.exp(1j * phase)))
     measured: list[tuple[int, int]] = []
     measured_qubits: set[int] = set()

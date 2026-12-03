@@ -42,10 +42,19 @@ def _experiment(
         "metadata": dict(artifact.metadata.extras),
         "task_id": canonical.task_id,
     }
-    if artifact.metadata.measurements.register_sizes:
-        header["creg_sizes"] = [
-            [name, size] for name, size in artifact.metadata.measurements.register_sizes.items()
-        ]
+    register_sizes = artifact.metadata.measurements.register_sizes
+    creg_bit_indices = artifact.metadata.extras.get("qiskit_creg_bit_indices")
+    registers_partition_clbits = (
+        bool(register_sizes)
+        and sum(register_sizes.values()) == canonical.num_classical_bits
+        and (
+            not creg_bit_indices
+            or tuple(index for _, indices in creg_bit_indices for index in indices)
+            == tuple(range(canonical.num_classical_bits))
+        )
+    )
+    if registers_partition_clbits:
+        header["creg_sizes"] = [[name, size] for name, size in register_sizes.items()]
 
     counts = {_hex_outcome(outcome): count for outcome, count in canonical.counts.items()}
     memory: list[str] = []

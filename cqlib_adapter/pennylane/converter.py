@@ -180,6 +180,22 @@ def _measurement_basis_requirements(
     return requirements
 
 
+def supports_operation(operation: Any) -> bool:
+    """Return whether one PennyLane operation is directly supported without decomposition."""
+
+    name = str(operation.name)
+    if name not in SUPPORTED_OPERATION_NAMES:
+        return False
+    if name == "PauliRot":
+        pauli_word = str(operation.hyperparameters.get("pauli_word", "")).upper()
+        return (
+            pauli_word in _PAULI_ROT_TWO_QUBIT
+            and len(operation.wires) == 2
+            and len(operation.data) == 1
+        )
+    return True
+
+
 def supports_measurement(measurement: Any) -> bool:
     """Return whether one measurement has a directly supported result shape."""
 
@@ -399,9 +415,27 @@ def _pennylane_operation(name: str, qubits: tuple[Any, ...], params: tuple[float
         "paulirxx": qml.IsingXX,
         "pauliryy": qml.IsingYY,
         "paulirzz": qml.IsingZZ,
+        "pauli_rxx": qml.IsingXX,
+        "pauli_ryy": qml.IsingYY,
+        "pauli_rzz": qml.IsingZZ,
         "crx": qml.CRX,
         "cry": qml.CRY,
         "crz": qml.CRZ,
+    }
+    reverse_pauli_rot = {
+        "rzx": "ZX",
+        "paulirzx": "ZX",
+        "pauli_rzx": "ZX",
+        "paulirxy": "XY",
+        "pauli_rxy": "XY",
+        "paulirxz": "XZ",
+        "pauli_rxz": "XZ",
+        "pauliryx": "YX",
+        "pauli_ryx": "YX",
+        "pauliryz": "YZ",
+        "pauli_ryz": "YZ",
+        "paulirzy": "ZY",
+        "pauli_rzy": "ZY",
     }
     if name in no_param and len(qubits) == 1 and not params:
         return no_param[name](wires=qubits)
@@ -415,8 +449,8 @@ def _pennylane_operation(name: str, qubits: tuple[Any, ...], params: tuple[float
         return RXY(*params, wires=qubits)
     if name in two_no_param and len(qubits) == 2 and not params:
         return two_no_param[name](wires=qubits)
-    if name in {"rzx", "paulirzx"} and len(qubits) == 2 and len(params) == 1:
-        return qml.PauliRot(params[0], "ZX", wires=qubits)
+    if name in reverse_pauli_rot and len(qubits) == 2 and len(params) == 1:
+        return qml.PauliRot(params[0], reverse_pauli_rot[name], wires=qubits)
     if name in two_one_param and len(qubits) == 2 and len(params) == 1:
         return two_one_param[name](params[0], wires=qubits)
     if name == "fsim" and len(qubits) == 2 and len(params) == 2:
@@ -497,4 +531,5 @@ __all__ = [
     "cqlib_to_pennylane",
     "pennylane_to_cqlib",
     "supports_measurement",
+    "supports_operation",
 ]

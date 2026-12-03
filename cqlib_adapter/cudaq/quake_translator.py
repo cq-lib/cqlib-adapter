@@ -91,12 +91,15 @@ def _operation_name(operation: Any) -> str:
 
 
 def _attribute_value(attribute: Any) -> Any:
+    if isinstance(attribute, bool | int | float):
+        return attribute
     value = getattr(attribute, "value", None)
     if value is not None:
         return value
-    text = str(attribute)
-    if text in {"true", "false"}:
-        return text == "true"
+    text = str(attribute).strip()
+    lowered = text.lower()
+    if lowered in {"true", "false"}:
+        return lowered == "true"
     try:
         return int(text)
     except ValueError:
