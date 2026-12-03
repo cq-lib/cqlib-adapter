@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 from importlib import import_module
+from math import pi
 from typing import Any, cast
 
 import pennylane as qml
@@ -96,12 +97,23 @@ _OBSERVABLE_BASES = {
     "PauliY": "Y",
     "PauliZ": "Z",
 }
+_PAULI_ROT_TWO_QUBIT = {
+    "XX": "pauli_rxx",
+    "XY": "pauli_rxy",
+    "XZ": "pauli_rxz",
+    "YX": "pauli_ryx",
+    "YY": "pauli_ryy",
+    "YZ": "pauli_ryz",
+    "ZX": "pauli_rzx",
+    "ZY": "pauli_rzy",
+    "ZZ": "pauli_rzz",
+}
 SUPPORTED_OPERATION_NAMES = frozenset(
     set(_SINGLE_NO_PARAM)
     | set(_SINGLE_ONE_PARAM)
     | set(_TWO_NO_PARAM)
     | set(_TWO_ONE_PARAM)
-    | {"RXY", "FSim", "Toffoli", "Barrier", "GlobalPhase"}
+    | {"RXY", "FSim", "Toffoli", "Barrier", "GlobalPhase", "PauliRot"}
 )
 
 
@@ -259,11 +271,32 @@ def pennylane_to_cqlib(
                 output.barrier(list(qubits))
                 continue
             if name == "GlobalPhase":
-                if qubits or len(params) != 1:
+                if len(params) != 1:
                     raise AdapterConversionError("GlobalPhase must have one scalar parameter")
                 # PennyLane GlobalPhase(phi) is exp(-i * phi); cqlib uses exp(+i * phi).
                 global_phase -= params[0]
                 continue
+            if name == "PauliRot":
+                pauli_word = str(operation.hyperparameters.get("pauli_word", "")).upper()
+                method = _PAULI_ROT_TWO_QUBIT.get(pauli_word)
+                if method is None or len(qubits) != 2 or len(params) != 1:
+                    raise AdapterConversionError(
+                        f"operation at index {index}: unsupported PennyLane PauliRot "
+                        f"{pauli_word!r} on {len(qubits)} wires"
+                    )
+                if not hasattr(output, method):
+                    fallback = method.removeprefix("pauli_")
+                    if not hasattr(output, fallback):
+                        raise AdapterConversionError(
+                            f"operation at index {index}: cqlib does not support {method}"
+                        )
+                    method = fallback
+                getattr(output, method)(qubits[0], qubits[1], params[0])
+                continue
+            if name == "SX":
+                global_phase += pi / 4
+            elif name == "Adjoint(SX)":
+                global_phase -= pi / 4
             try:
                 _append_cqlib_operation(output, name=name, qubits=qubits, params=params)
             except AdapterConversionError as exc:

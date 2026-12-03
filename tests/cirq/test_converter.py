@@ -167,7 +167,7 @@ def test_parameter_and_measurement_boundary_errors_are_explicit() -> None:
         cirq_to_cqlib(
             cirq.Circuit(
                 cirq.Moment([cirq.measure(q0, key="m")]),
-                cirq.Moment([cirq.X(q1)]),
+                cirq.Moment([cirq.X(q0)]),
             )
         )
     with pytest.raises(AdapterConversionError, match="final measurement"):
@@ -202,3 +202,52 @@ def test_reverse_conversion_rejects_mid_circuit_measurement() -> None:
 
     with pytest.raises(AdapterConversionError, match="mid-circuit measurements are not supported"):
         cqlib_to_cirq(circuit)
+
+
+def test_cirq_rejects_qudits_and_allows_parallel_terminal_measurements() -> None:
+    q3 = cirq.LineQid(0, dimension=3)
+    with pytest.raises(AdapterConversionError, match="dimension=2"):
+        cirq_to_cqlib(
+            cirq.Circuit(cirq.IdentityGate(qid_shape=(3,)).on(q3), cirq.measure(q3, key="m"))
+        )
+
+    q0, q1 = cirq.LineQubit.range(2)
+    parallel = cirq.Circuit(
+        cirq.Moment(cirq.measure(q0, key="m0"), cirq.X(q1)),
+        cirq.Moment(cirq.measure(q1, key="m1")),
+    )
+    bundle = cirq_to_cqlib(parallel)
+    assert len(bundle.metadata.measurements.slots) == 2
+
+
+def test_cirq_preserves_small_angle_deviations_and_decomposes_xx_yy_zz_pow() -> None:
+    q0, q1 = cirq.LineQubit.range(2)
+    near_x = cirq_to_cqlib(cirq.Circuit((cirq.X**1.000009)(q0), cirq.measure(q0, key="m")))
+    assert str(near_x.circuit.operations[0]).startswith("RX(")
+
+    for gate in (
+        cirq.XXPowGate(exponent=0.3),
+        cirq.YYPowGate(exponent=0.3),
+        cirq.ZZPowGate(exponent=0.3),
+    ):
+        bundle = cirq_to_cqlib(cirq.Circuit(gate.on(q0, q1), cirq.measure(q0, q1, key="m")))
+        assert len(bundle.circuit.operations) >= 2
+
+
+def test_cirq_preserves_global_shift_exact_unitary_for_pow_gates() -> None:
+    from cqlib import Circuit
+
+    q0 = cirq.LineQubit(0)
+    for gate in (cirq.S, cirq.T, cirq.X**0.37, cirq.Z**0.37):
+        source = cirq.Circuit(gate.on(q0))
+        bundle = cirq_to_cqlib(cirq.Circuit(gate.on(q0), cirq.measure(q0, key="m")))
+        no_meas = Circuit(1)
+        no_meas.set_global_phase(bundle.circuit.global_phase.evaluate())
+        for op in bundle.circuit.operations:
+            if op.instruction.instruction.name.lower() != "measure_bit":
+                no_meas.append(op)
+        np.testing.assert_allclose(
+            np.array(no_meas.to_matrix(), dtype=complex),
+            cirq.unitary(source),
+            atol=1e-12,
+        )
