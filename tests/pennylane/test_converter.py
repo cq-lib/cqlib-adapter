@@ -294,3 +294,35 @@ def test_compiled_bell_qcis_distinguishes_y2m_from_measurement_opcode() -> None:
     opcodes = [line.strip().split()[0] for line in artifact.qcis.splitlines() if line.strip()]
     assert "Y2M" in opcodes
     assert opcodes.count("M") == 2
+
+
+def test_ising_two_qubit_rotations_roundtrip_with_cqlib_pauli_names() -> None:
+    from cqlib import Circuit
+
+    tape = QuantumScript(
+        [
+            qml.IsingXX(0.1, wires=(0, 1)),
+            qml.IsingYY(0.2, wires=(0, 1)),
+            qml.IsingZZ(0.3, wires=(0, 1)),
+        ],
+        [qml.counts(wires=(0, 1))],
+        shots=10,
+    )
+
+    bundle = pennylane_to_cqlib(tape)
+    restored = cqlib_to_pennylane(bundle.circuit, metadata=bundle.metadata, shots=10)
+
+    assert [op.name for op in restored.operations] == ["IsingXX", "IsingYY", "IsingZZ"]
+    np.testing.assert_allclose(
+        qml.matrix(restored, wire_order=[0, 1]),
+        qml.matrix(tape, wire_order=[0, 1]),
+        atol=1e-12,
+    )
+
+    rzx_circuit = Circuit(2)
+    rzx_circuit.pauli_rzx(0, 1, 0.4)
+    rzx_circuit.measure(0)
+    rzx_circuit.measure(1)
+    rzx_restored = cqlib_to_pennylane(rzx_circuit, shots=10)
+    assert [op.name for op in rzx_restored.operations] == ["PauliRot"]
+    assert tuple(rzx_restored.operations[0].data) == pytest.approx((0.4,))

@@ -29,7 +29,17 @@ _ALIASES = {
 }
 _MEASURE_NAMES = {"M", "MEASURE", "MEASURE_BIT", "MEASURE_BITS"}
 _BARRIER_NAMES = {"B", "BARRIER"}
-_SYMMETRIC_TWO_QUBIT = {"CZ", "SWAP", "RXX", "RYY", "RZZ", "FSIM"}
+_SYMMETRIC_TWO_QUBIT = {
+    "CZ",
+    "SWAP",
+    "RXX",
+    "RYY",
+    "RZZ",
+    "PAULIRXX",
+    "PAULIRYY",
+    "PAULIRZZ",
+    "FSIM",
+}
 
 
 def _require_dense_qubits(device: NormalizedDevice) -> None:

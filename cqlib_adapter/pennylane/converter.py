@@ -76,10 +76,10 @@ _TWO_NO_PARAM = {
     "SWAP": "swap",
 }
 _TWO_ONE_PARAM = {
-    "IsingXX": "rxx",
-    "IsingYY": "ryy",
-    "IsingZZ": "rzz",
-    "IsingZX": "rzx",
+    "IsingXX": "pauli_rxx",
+    "IsingYY": "pauli_ryy",
+    "IsingZZ": "pauli_rzz",
+    "IsingZX": "pauli_rzx",
     "CRX": "crx",
     "CRY": "cry",
     "CRZ": "crz",
@@ -208,7 +208,10 @@ def _append_cqlib_operation(
         getattr(output, _TWO_NO_PARAM[name])(qubits[0], qubits[1])
         return
     if name in _TWO_ONE_PARAM and len(qubits) == 2 and len(params) == 1:
-        getattr(output, _TWO_ONE_PARAM[name])(qubits[0], qubits[1], params[0])
+        method = _TWO_ONE_PARAM[name]
+        if not hasattr(output, method):
+            method = method.removeprefix("pauli_")
+        getattr(output, method)(qubits[0], qubits[1], params[0])
         return
     if name == "FSim" and len(qubits) == 2 and len(params) == 2:
         output.fsim(qubits[0], qubits[1], params[0], params[1])
@@ -360,6 +363,9 @@ def _pennylane_operation(name: str, qubits: tuple[Any, ...], params: tuple[float
         "rxx": qml.IsingXX,
         "ryy": qml.IsingYY,
         "rzz": qml.IsingZZ,
+        "paulirxx": qml.IsingXX,
+        "pauliryy": qml.IsingYY,
+        "paulirzz": qml.IsingZZ,
         "crx": qml.CRX,
         "cry": qml.CRY,
         "crz": qml.CRZ,
@@ -376,7 +382,7 @@ def _pennylane_operation(name: str, qubits: tuple[Any, ...], params: tuple[float
         return RXY(*params, wires=qubits)
     if name in two_no_param and len(qubits) == 2 and not params:
         return two_no_param[name](wires=qubits)
-    if name == "rzx" and len(qubits) == 2 and len(params) == 1:
+    if name in {"rzx", "paulirzx"} and len(qubits) == 2 and len(params) == 1:
         return qml.PauliRot(params[0], "ZX", wires=qubits)
     if name in two_one_param and len(qubits) == 2 and len(params) == 1:
         return two_one_param[name](params[0], wires=qubits)
