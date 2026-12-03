@@ -166,6 +166,65 @@ def test_xy_roundtrip_preserves_axis_phase_and_operation_semantics() -> None:
     )
 
 
+def test_global_phase_sign_accumulation_and_roundtrip() -> None:
+    tape = QuantumScript(
+        [qml.GlobalPhase(0.2), qml.GlobalPhase(0.17), qml.Identity(0)],
+        [qml.counts(wires=0)],
+        shots=10,
+    )
+
+    bundle = pennylane_to_cqlib(tape)
+    restored = cqlib_to_pennylane(
+        bundle.circuit,
+        metadata=bundle.metadata,
+        shots=10,
+    )
+
+    assert bundle.circuit.global_phase.evaluate() == pytest.approx(-0.37)
+    assert bundle.metadata.global_phase == pytest.approx(-0.37)
+    assert [operation.name for operation in restored.operations] == ["GlobalPhase", "Identity"]
+    assert tuple(restored.operations[0].data) == pytest.approx((0.37,))
+    np.testing.assert_allclose(
+        qml.matrix(restored, wire_order=[0]),
+        qml.matrix(tape, wire_order=[0]),
+        atol=1e-12,
+    )
+
+
+def test_cqlib_to_pennylane_restores_global_phase_with_negated_sign() -> None:
+    from cqlib import Circuit
+
+    circuit = Circuit(1)
+    circuit.set_global_phase(0.45)
+    circuit.x(0)
+    circuit.measure(0)
+
+    restored = cqlib_to_pennylane(circuit, shots=10)
+
+    assert [operation.name for operation in restored.operations] == ["GlobalPhase", "PauliX"]
+    assert tuple(restored.operations[0].data) == pytest.approx((-0.45,))
+    np.testing.assert_allclose(
+        qml.matrix(restored.operations[0]),
+        np.array([[np.exp(1j * 0.45)]]),
+        atol=1e-12,
+    )
+
+
+def test_global_phase_cancellation_omits_zero_phase_operation() -> None:
+    tape = QuantumScript(
+        [qml.GlobalPhase(0.25), qml.GlobalPhase(-0.25), qml.Identity(0)],
+        [qml.counts(wires=0)],
+        shots=10,
+    )
+
+    bundle = pennylane_to_cqlib(tape)
+    restored = cqlib_to_pennylane(bundle.circuit, metadata=bundle.metadata, shots=10)
+
+    assert bundle.circuit.global_phase.evaluate() == pytest.approx(0.0)
+    assert bundle.metadata.global_phase == pytest.approx(0.0)
+    assert [operation.name for operation in restored.operations] == ["Identity"]
+
+
 def test_pauli_observable_measurements_insert_basis_rotations() -> None:
     tape = QuantumScript(
         [],
@@ -217,3 +276,21 @@ def test_unsupported_operation_reports_its_tape_index() -> None:
     )
     with pytest.raises(AdapterConversionError, match="operation at index 0"):
         pennylane_to_cqlib(tape)
+
+
+def test_compiled_bell_qcis_distinguishes_y2m_from_measurement_opcode() -> None:
+    tape = QuantumScript(
+        [qml.Hadamard(0), qml.CNOT((0, 1))],
+        [qml.counts(wires=(0, 1))],
+        shots=20,
+    )
+
+    artifact = compile_pennylane_circuit(
+        tape,
+        wire_order=(0, 1),
+        options=CompilationOptions(target_basis=NATIVE_BASIS),
+    )
+
+    opcodes = [line.strip().split()[0] for line in artifact.qcis.splitlines() if line.strip()]
+    assert "Y2M" in opcodes
+    assert opcodes.count("M") == 2

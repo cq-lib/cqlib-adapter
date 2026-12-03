@@ -165,8 +165,6 @@ def qiskit_to_cqlib(circuit: QuantumCircuit) -> TranslationBundle[CircuitLike]:
 
     try:
         phase = _numeric(circuit.global_phase, instruction="global_phase")
-        if phase:
-            output.set_global_phase(phase)
 
         for index, item in enumerate(circuit.data):
             operation = item.operation
@@ -211,12 +209,16 @@ def qiskit_to_cqlib(circuit: QuantumCircuit) -> TranslationBundle[CircuitLike]:
                 output.reset(qargs[0])
                 continue
             if name in {"global_phase", "gphase"} and not qargs:
-                output.set_global_phase(_numeric(operation.params[0], instruction=name))
+                if len(operation.params) != 1:
+                    raise AdapterConversionError(f"{name} must have one scalar parameter")
+                phase += _numeric(operation.params[0], instruction=name)
                 continue
 
             params = tuple(_numeric(value, instruction=name) for value in operation.params)
             _append_cqlib_gate(output, name=name, qubits=qargs, params=params)
 
+        if phase:
+            output.set_global_phase(phase)
         output.validate()
         register_sizes = {register.name: register.size for register in circuit.cregs}
         measurements = MeasurementMetadata(

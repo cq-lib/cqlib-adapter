@@ -243,6 +243,7 @@ def pennylane_to_cqlib(
     circuit_type = import_module("cqlib").Circuit
     output = circuit_type(len(order))
 
+    global_phase = 0.0
     try:
         for index, operation in enumerate(tape.operations):
             name = operation.name
@@ -257,12 +258,16 @@ def pennylane_to_cqlib(
             if name == "GlobalPhase":
                 if qubits or len(params) != 1:
                     raise AdapterConversionError("GlobalPhase must have one scalar parameter")
-                output.set_global_phase(params[0])
+                # PennyLane GlobalPhase(phi) is exp(-i * phi); cqlib uses exp(+i * phi).
+                global_phase -= params[0]
                 continue
             try:
                 _append_cqlib_operation(output, name=name, qubits=qubits, params=params)
             except AdapterConversionError as exc:
                 raise AdapterConversionError(f"operation at index {index}: {exc.message}") from exc
+
+        if global_phase:
+            output.set_global_phase(global_phase)
 
         for wire, basis in basis_requirements.items():
             _append_measurement_basis_rotation(output, wire_map[wire], basis)
@@ -280,6 +285,7 @@ def pennylane_to_cqlib(
             measurements=MeasurementMetadata(slots, len(order)),
             circuit_name=getattr(tape, "name", None),
             parameter_names=(),
+            global_phase=global_phase,
             extras={
                 "wire_order": tuple(order),
                 "active_wire_order": tuple(tape.wires),
@@ -400,6 +406,14 @@ def cqlib_to_pennylane(
     else:
         wire_order = default_order
     operations: list[Any] = []
+    try:
+        raw_phase = circuit.global_phase
+        phase = float(raw_phase.evaluate()) if hasattr(raw_phase, "evaluate") else float(raw_phase)
+    except Exception as exc:
+        raise AdapterConversionError(f"failed to convert cqlib global phase: {exc}") from exc
+    if phase:
+        operations.append(qml.GlobalPhase(-phase))
+
     measured: list[Any] = []
     for operation in circuit.operations:
         name, indices, params = _operation_parts(operation)

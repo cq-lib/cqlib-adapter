@@ -30,6 +30,18 @@ from cqlib_adapter.common import AdapterConversionError, CompilationOptions, Nor
 
 pytestmark = pytest.mark.cirq
 
+NATIVE_BASIS = (
+    "RZ",
+    "X2P",
+    "X2M",
+    "Y2P",
+    "Y2M",
+    "XY2P",
+    "XY2M",
+    "CZ",
+    "GPHASE",
+)
+
 
 def test_cirq_circuit_translates_qubits_native_gates_and_measurement_keys() -> None:
     a, b, c = cirq.NamedQubit.range(3, prefix="q")
@@ -160,3 +172,21 @@ def test_parameter_and_measurement_boundary_errors_are_explicit() -> None:
         )
     with pytest.raises(AdapterConversionError, match="final measurement"):
         cirq_to_cqlib(cirq.Circuit(cirq.X(q0)))
+
+
+def test_device_free_compile_succeeds_without_seed() -> None:
+    q0, q1 = cirq.LineQubit.range(2)
+    circuit = cirq.Circuit(
+        cirq.H(q0),
+        cirq.CNOT(q0, q1),
+        cirq.measure(q0, key="control"),
+        cirq.measure(q1, key="target"),
+    )
+
+    artifact = compile_cirq_circuit(
+        circuit,
+        options=CompilationOptions(target_basis=NATIVE_BASIS),
+    )
+
+    assert "CZ Q0 Q1" in artifact.qcis
+    assert sum(line.split()[0] == "M" for line in artifact.qcis.splitlines() if line.strip()) == 2
