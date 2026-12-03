@@ -190,3 +190,15 @@ def test_device_free_compile_succeeds_without_seed() -> None:
 
     assert "CZ Q0 Q1" in artifact.qcis
     assert sum(line.split()[0] == "M" for line in artifact.qcis.splitlines() if line.strip()) == 2
+
+
+def test_reverse_conversion_rejects_mid_circuit_measurement() -> None:
+    from cqlib import Circuit
+
+    circuit = Circuit(1)
+    circuit.x(0)
+    circuit.measure(0)
+    circuit.x(0)
+
+    with pytest.raises(AdapterConversionError, match="mid-circuit measurements are not supported"):
+        cqlib_to_cirq(circuit)

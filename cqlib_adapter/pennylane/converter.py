@@ -421,16 +421,29 @@ def cqlib_to_pennylane(
         operations.append(qml.GlobalPhase(-phase))
 
     measured: list[Any] = []
+    measured_indices: set[int] = set()
     for operation in circuit.operations:
         name, indices, params = _operation_parts(operation)
         wires = tuple(wire_order[index] if index < len(wire_order) else index for index in indices)
         if name in {"measure", "measure_bit", "measure_bits"}:
-            measured.extend(wire for wire in wires if wire not in measured)
+            for index, wire in zip(indices, wires, strict=True):
+                if index in measured_indices:
+                    raise AdapterConversionError(
+                        f"repeated measurement on qubit {index} is not supported "
+                        "during PennyLane conversion"
+                    )
+                measured_indices.add(index)
+                measured.append(wire)
         elif name in {"barrier", "b"}:
             operations.append(qml.Barrier(wires=wires, only_visual=True))
         elif name == "reset":
             raise AdapterConversionError("cqlib reset conversion is not supported")
         else:
+            if measured_indices.intersection(indices):
+                raise AdapterConversionError(
+                    f"cqlib instruction {name!r} occurs after measurement; "
+                    "mid-circuit measurements are not supported during PennyLane conversion"
+                )
             operations.append(_pennylane_operation(name, wires, params))
     result_wires = measured or list(wire_order)
     measurement_name = measurement.strip().lower()

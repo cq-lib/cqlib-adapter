@@ -326,3 +326,15 @@ def test_ising_two_qubit_rotations_roundtrip_with_cqlib_pauli_names() -> None:
     rzx_restored = cqlib_to_pennylane(rzx_circuit, shots=10)
     assert [op.name for op in rzx_restored.operations] == ["PauliRot"]
     assert tuple(rzx_restored.operations[0].data) == pytest.approx((0.4,))
+
+
+def test_reverse_conversion_rejects_mid_circuit_measurement() -> None:
+    from cqlib import Circuit
+
+    circuit = Circuit(1)
+    circuit.x(0)
+    circuit.measure(0)
+    circuit.x(0)
+
+    with pytest.raises(AdapterConversionError, match="mid-circuit measurements are not supported"):
+        cqlib_to_pennylane(circuit, shots=10)

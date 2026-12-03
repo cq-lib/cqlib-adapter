@@ -453,31 +453,49 @@ def cqlib_to_cirq(
     if not np.isclose(phase, 0.0):
         output.append(cirq.global_phase_operation(np.exp(1j * phase)))
     measured: list[tuple[int, int]] = []
+    measured_qubits: set[int] = set()
     measurement_index = 0
     slots = metadata.measurements.slots if metadata is not None else ()
 
     for operation in circuit.operations:
         name, indices, params = _operation_parts(operation)
         if name in {"measure", "measure_bit"}:
+            if indices[0] in measured_qubits:
+                raise AdapterConversionError(
+                    f"repeated measurement on qubit {indices[0]} is not supported "
+                    "during Cirq conversion"
+                )
             classical = (
                 slots[measurement_index].classical_bit
                 if measurement_index < len(slots)
                 else measurement_index
             )
             measured.append((indices[0], classical))
+            measured_qubits.add(indices[0])
             measurement_index += 1
         elif name == "measure_bits":
             for index in indices:
+                if index in measured_qubits:
+                    raise AdapterConversionError(
+                        f"repeated measurement on qubit {index} is not supported "
+                        "during Cirq conversion"
+                    )
                 classical = (
                     slots[measurement_index].classical_bit
                     if measurement_index < len(slots)
                     else measurement_index
                 )
                 measured.append((index, classical))
+                measured_qubits.add(index)
                 measurement_index += 1
         elif name in {"barrier", "b"}:
             continue
         else:
+            if measured_qubits.intersection(indices):
+                raise AdapterConversionError(
+                    f"cqlib instruction {name!r} occurs after measurement; "
+                    "mid-circuit measurements are not supported during Cirq conversion"
+                )
             output.append(_cqlib_gate(name, params).on(*(qubits[index] for index in indices)))
 
     by_key: dict[str, list[tuple[int, int]]] = defaultdict(list)

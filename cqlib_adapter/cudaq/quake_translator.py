@@ -267,6 +267,18 @@ class _QuakeInterpreter:
             operands[controls_end:],
         )
 
+    def _negated_controls(self, operation: Any, expected_count: int) -> tuple[bool, ...]:
+        attribute = operation.attributes.get("negated_qubit_controls")
+        if attribute is None:
+            return (False,) * expected_count
+        flags = tuple(bool(_attribute_value(attribute[index])) for index in range(len(attribute)))
+        if len(flags) != expected_count:
+            raise AdapterConversionError(
+                f"{_operation_name(operation)} negated_qubit_controls length {len(flags)} "
+                f"does not match {expected_count} controls"
+            )
+        return flags
+
     def _append_gate(self, operation: Any) -> None:
         operation_name = _operation_name(operation)
         gate = operation_name.removeprefix("quake.")
@@ -274,6 +286,10 @@ class _QuakeInterpreter:
         params = tuple(float(self._value(value)) for value in params_values)
         controls = tuple(qubit for value in control_values for qubit in self._qubit_tuple(value))
         targets = tuple(qubit for value in target_values for qubit in self._qubit_tuple(value))
+        negated_flags = self._negated_controls(operation, len(controls))
+        negated_qubits = tuple(
+            qubit for qubit, is_negated in zip(controls, negated_flags, strict=True) if is_negated
+        )
         is_adjoint = "is_adj" in operation.attributes
 
         if self.measurement_seen:
@@ -314,17 +330,29 @@ class _QuakeInterpreter:
                 return
         elif len(controls) == 1:
             if gate in {"x", "y", "z"} and len(targets) == 1 and not params:
+                for qubit in negated_qubits:
+                    self.circuit.x(qubit)
                 getattr(self.circuit, f"c{gate}")(controls[0], targets[0])
+                for qubit in negated_qubits:
+                    self.circuit.x(qubit)
                 return
             if gate in {"rx", "ry", "rz"} and len(targets) == 1 and len(params) == 1:
+                for qubit in negated_qubits:
+                    self.circuit.x(qubit)
                 getattr(self.circuit, f"c{gate}")(
                     controls[0],
                     targets[0],
                     params[0],
                 )
+                for qubit in negated_qubits:
+                    self.circuit.x(qubit)
                 return
         elif gate == "x" and len(controls) == 2 and len(targets) == 1 and not params:
+            for qubit in negated_qubits:
+                self.circuit.x(qubit)
             self.circuit.ccx(controls[0], controls[1], targets[0])
+            for qubit in negated_qubits:
+                self.circuit.x(qubit)
             return
 
         raise AdapterConversionError(
@@ -534,24 +562,26 @@ class _QuakeInterpreter:
             for qubit in range(self.width):
                 self.measurements.append(qubit)
                 self.measurement_bases.append("Z")
-        for qubit, basis in zip(
-            self.measurements,
-            self.measurement_bases,
-            strict=True,
-        ):
+        ordered_measurements = sorted(
+            zip(self.measurements, self.measurement_bases, strict=True),
+            key=lambda item: item[0],
+        )
+        measured_qubits = tuple(qubit for qubit, _ in ordered_measurements)
+        measurement_bases = tuple(basis for _, basis in ordered_measurements)
+        for qubit, basis in ordered_measurements:
             if basis == "X":
                 self.circuit.h(qubit)
             elif basis == "Y":
                 self.circuit.sdg(qubit)
                 self.circuit.h(qubit)
-        for qubit in self.measurements:
+        for qubit in measured_qubits:
             self.circuit.measure(qubit)
         self.circuit.validate()
         return QuakeTranslation(
             circuit=self.circuit,
             width=self.width,
-            measured_qubits=tuple(self.measurements),
-            measurement_bases=tuple(self.measurement_bases),
+            measured_qubits=measured_qubits,
+            measurement_bases=measurement_bases,
             auto_measure_all=added_measurements,
             allocation_widths=tuple(self.allocation_widths),
             entrypoint=None,
