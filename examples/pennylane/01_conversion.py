@@ -31,6 +31,12 @@ NATIVE_BASIS = (
 )
 
 
+def count_measurement_instructions(qcis: str) -> int:
+    return sum(
+        1 for line in qcis.splitlines() if (parts := line.strip().split()) and parts[0] == "M"
+    )
+
+
 def main() -> None:
     tape = QuantumScript(
         [Hadamard(0), CNOT((0, 1))],
@@ -45,13 +51,13 @@ def main() -> None:
     artifact = compile_pennylane_circuit(
         tape,
         wire_order=(0, 1),
-        options=CompilationOptions(target_basis=NATIVE_BASIS, seed=19),
+        options=CompilationOptions(target_basis=NATIVE_BASIS),
     )
     print("\nTianyan-compatible QCIS:")
     print(artifact.qcis)
     print("measurement mapping:", artifact.measurements)
 
-    if "CZ Q0 Q1" not in artifact.qcis or artifact.qcis.count("M Q") != 2:
+    if "CZ Q0 Q1" not in artifact.qcis or count_measurement_instructions(artifact.qcis) != 2:
         raise AssertionError("PennyLane circuit was not lowered to expected native QCIS")
     print("PASS: PennyLane -> cqlib -> QCIS conversion succeeded.")
 

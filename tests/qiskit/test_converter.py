@@ -282,6 +282,37 @@ def test_global_phase_is_preserved_in_both_directions() -> None:
     assert float(restored.global_phase) == pytest.approx(pi / 3)
 
 
+def test_global_phase_gate_instructions_accumulate_with_circuit_phase() -> None:
+    from qiskit.circuit.library import GlobalPhaseGate
+
+    circuit = QuantumCircuit(1, 1, global_phase=0.1)
+    circuit.append(GlobalPhaseGate(0.2), [])
+    circuit.append(GlobalPhaseGate(0.3), [])
+    circuit.measure(0, 0)
+
+    bundle = qiskit_to_cqlib(circuit)
+    restored = cqlib_to_qiskit(bundle.circuit, metadata=bundle.metadata)
+
+    assert bundle.metadata.global_phase == pytest.approx(0.6)
+    assert bundle.circuit.global_phase.evaluate() == pytest.approx(0.6)
+    assert float(restored.global_phase) == pytest.approx(0.6)
+
+
+def test_global_phase_gate_cancellation_resets_phase_to_zero() -> None:
+    from qiskit.circuit.library import GlobalPhaseGate
+
+    circuit = QuantumCircuit(1, 1, global_phase=0.25)
+    circuit.append(GlobalPhaseGate(-0.25), [])
+    circuit.measure(0, 0)
+
+    bundle = qiskit_to_cqlib(circuit)
+    restored = cqlib_to_qiskit(bundle.circuit, metadata=bundle.metadata)
+
+    assert bundle.metadata.global_phase == pytest.approx(0.0)
+    assert bundle.circuit.global_phase.evaluate() == pytest.approx(0.0)
+    assert float(restored.global_phase) == pytest.approx(0.0)
+
+
 def test_unbound_qiskit_parameters_are_rejected() -> None:
     theta = Parameter("theta")
     circuit = QuantumCircuit(1, 1)
@@ -334,3 +365,23 @@ def test_reverse_delay_conversion_has_explicit_m2_error() -> None:
 
     with pytest.raises(AdapterConversionError, match="delay conversion"):
         cqlib_to_qiskit(circuit)
+
+
+def test_interleaved_global_phase_gates_preserve_exact_unitary() -> None:
+    import numpy as np
+    from qiskit.circuit.library import GlobalPhaseGate
+    from qiskit.quantum_info import Operator
+
+    circuit = QuantumCircuit(2, global_phase=0.1)
+    circuit.h(0)
+    circuit.append(GlobalPhaseGate(0.2), [])
+    circuit.cx(0, 1)
+    circuit.append(GlobalPhaseGate(-0.5), [])
+    circuit.rz(0.7, 1)
+
+    bundle = qiskit_to_cqlib(circuit)
+    restored = cqlib_to_qiskit(bundle.circuit, metadata=bundle.metadata)
+
+    assert bundle.metadata.global_phase == pytest.approx(-0.2)
+    assert bundle.circuit.global_phase.evaluate() == pytest.approx(-0.2)
+    np.testing.assert_allclose(Operator(restored).data, Operator(circuit).data, atol=1e-12)

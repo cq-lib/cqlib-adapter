@@ -76,10 +76,10 @@ _TWO_NO_PARAM = {
     "SWAP": "swap",
 }
 _TWO_ONE_PARAM = {
-    "IsingXX": "rxx",
-    "IsingYY": "ryy",
-    "IsingZZ": "rzz",
-    "IsingZX": "rzx",
+    "IsingXX": "pauli_rxx",
+    "IsingYY": "pauli_ryy",
+    "IsingZZ": "pauli_rzz",
+    "IsingZX": "pauli_rzx",
     "CRX": "crx",
     "CRY": "cry",
     "CRZ": "crz",
@@ -208,7 +208,10 @@ def _append_cqlib_operation(
         getattr(output, _TWO_NO_PARAM[name])(qubits[0], qubits[1])
         return
     if name in _TWO_ONE_PARAM and len(qubits) == 2 and len(params) == 1:
-        getattr(output, _TWO_ONE_PARAM[name])(qubits[0], qubits[1], params[0])
+        method = _TWO_ONE_PARAM[name]
+        if not hasattr(output, method):
+            method = method.removeprefix("pauli_")
+        getattr(output, method)(qubits[0], qubits[1], params[0])
         return
     if name == "FSim" and len(qubits) == 2 and len(params) == 2:
         output.fsim(qubits[0], qubits[1], params[0], params[1])
@@ -243,6 +246,7 @@ def pennylane_to_cqlib(
     circuit_type = import_module("cqlib").Circuit
     output = circuit_type(len(order))
 
+    global_phase = 0.0
     try:
         for index, operation in enumerate(tape.operations):
             name = operation.name
@@ -257,12 +261,16 @@ def pennylane_to_cqlib(
             if name == "GlobalPhase":
                 if qubits or len(params) != 1:
                     raise AdapterConversionError("GlobalPhase must have one scalar parameter")
-                output.set_global_phase(params[0])
+                # PennyLane GlobalPhase(phi) is exp(-i * phi); cqlib uses exp(+i * phi).
+                global_phase -= params[0]
                 continue
             try:
                 _append_cqlib_operation(output, name=name, qubits=qubits, params=params)
             except AdapterConversionError as exc:
                 raise AdapterConversionError(f"operation at index {index}: {exc.message}") from exc
+
+        if global_phase:
+            output.set_global_phase(global_phase)
 
         for wire, basis in basis_requirements.items():
             _append_measurement_basis_rotation(output, wire_map[wire], basis)
@@ -280,6 +288,7 @@ def pennylane_to_cqlib(
             measurements=MeasurementMetadata(slots, len(order)),
             circuit_name=getattr(tape, "name", None),
             parameter_names=(),
+            global_phase=global_phase,
             extras={
                 "wire_order": tuple(order),
                 "active_wire_order": tuple(tape.wires),
@@ -354,6 +363,9 @@ def _pennylane_operation(name: str, qubits: tuple[Any, ...], params: tuple[float
         "rxx": qml.IsingXX,
         "ryy": qml.IsingYY,
         "rzz": qml.IsingZZ,
+        "paulirxx": qml.IsingXX,
+        "pauliryy": qml.IsingYY,
+        "paulirzz": qml.IsingZZ,
         "crx": qml.CRX,
         "cry": qml.CRY,
         "crz": qml.CRZ,
@@ -370,7 +382,7 @@ def _pennylane_operation(name: str, qubits: tuple[Any, ...], params: tuple[float
         return RXY(*params, wires=qubits)
     if name in two_no_param and len(qubits) == 2 and not params:
         return two_no_param[name](wires=qubits)
-    if name == "rzx" and len(qubits) == 2 and len(params) == 1:
+    if name in {"rzx", "paulirzx"} and len(qubits) == 2 and len(params) == 1:
         return qml.PauliRot(params[0], "ZX", wires=qubits)
     if name in two_one_param and len(qubits) == 2 and len(params) == 1:
         return two_one_param[name](params[0], wires=qubits)
@@ -400,6 +412,14 @@ def cqlib_to_pennylane(
     else:
         wire_order = default_order
     operations: list[Any] = []
+    try:
+        raw_phase = circuit.global_phase
+        phase = float(raw_phase.evaluate()) if hasattr(raw_phase, "evaluate") else float(raw_phase)
+    except Exception as exc:
+        raise AdapterConversionError(f"failed to convert cqlib global phase: {exc}") from exc
+    if phase:
+        operations.append(qml.GlobalPhase(-phase))
+
     measured: list[Any] = []
     for operation in circuit.operations:
         name, indices, params = _operation_parts(operation)

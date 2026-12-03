@@ -68,10 +68,23 @@ _TWO_NO_PARAM = {
     "swap": "swap",
 }
 _TWO_ONE_PARAM = {
+    "rxx": "pauli_rxx",
+    "ryy": "pauli_ryy",
+    "rzz": "pauli_rzz",
+    "rzx": "pauli_rzx",
+    "crx": "crx",
+    "cry": "cry",
+    "crz": "crz",
+}
+_REVERSE_TWO_ONE_PARAM = {
     "rxx": "rxx",
     "ryy": "ryy",
     "rzz": "rzz",
     "rzx": "rzx",
+    "paulirxx": "rxx",
+    "pauliryy": "ryy",
+    "paulirzz": "rzz",
+    "paulirzx": "rzx",
     "crx": "crx",
     "cry": "cry",
     "crz": "crz",
@@ -126,7 +139,10 @@ def _append_cqlib_gate(
         getattr(output, _TWO_NO_PARAM[name])(qubits[0], qubits[1])
         return
     if name in _TWO_ONE_PARAM and len(qubits) == 2 and len(params) == 1:
-        getattr(output, _TWO_ONE_PARAM[name])(qubits[0], qubits[1], params[0])
+        method = _TWO_ONE_PARAM[name]
+        if not hasattr(output, method):
+            method = name
+        getattr(output, method)(qubits[0], qubits[1], params[0])
         return
     if name == "fsim" and len(qubits) == 2 and len(params) == 2:
         output.fsim(qubits[0], qubits[1], params[0], params[1])
@@ -165,8 +181,6 @@ def qiskit_to_cqlib(circuit: QuantumCircuit) -> TranslationBundle[CircuitLike]:
 
     try:
         phase = _numeric(circuit.global_phase, instruction="global_phase")
-        if phase:
-            output.set_global_phase(phase)
 
         for index, item in enumerate(circuit.data):
             operation = item.operation
@@ -211,12 +225,16 @@ def qiskit_to_cqlib(circuit: QuantumCircuit) -> TranslationBundle[CircuitLike]:
                 output.reset(qargs[0])
                 continue
             if name in {"global_phase", "gphase"} and not qargs:
-                output.set_global_phase(_numeric(operation.params[0], instruction=name))
+                if len(operation.params) != 1:
+                    raise AdapterConversionError(f"{name} must have one scalar parameter")
+                phase += _numeric(operation.params[0], instruction=name)
                 continue
 
             params = tuple(_numeric(value, instruction=name) for value in operation.params)
             _append_cqlib_gate(output, name=name, qubits=qargs, params=params)
 
+        if phase:
+            output.set_global_phase(phase)
         output.validate()
         register_sizes = {register.name: register.size for register in circuit.cregs}
         measurements = MeasurementMetadata(
@@ -314,8 +332,8 @@ def _append_qiskit_gate(
     if name in _TWO_NO_PARAM and len(qubits) == 2:
         getattr(output, name)(qubits[0], qubits[1])
         return
-    if name in _TWO_ONE_PARAM and len(qubits) == 2 and len(params) == 1:
-        getattr(output, name)(params[0], qubits[0], qubits[1])
+    if name in _REVERSE_TWO_ONE_PARAM and len(qubits) == 2 and len(params) == 1:
+        getattr(output, _REVERSE_TWO_ONE_PARAM[name])(params[0], qubits[0], qubits[1])
         return
     if name == "fsim" and len(qubits) == 2 and len(params) == 2:
         output.append(FSimGate(params[0], params[1]), list(qubits))

@@ -128,6 +128,9 @@ class CircuitCompiler:
             "RXX",
             "RYY",
             "RZZ",
+            "PAULIRXX",
+            "PAULIRYY",
+            "PAULIRZZ",
             "FSIM",
         }
     )
@@ -140,6 +143,7 @@ class CircuitCompiler:
             "CRY",
             "CRZ",
             "RZX",
+            "PAULIRZX",
         }
     )
 
