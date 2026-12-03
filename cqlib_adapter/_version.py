@@ -12,4 +12,4 @@
 
 """Package version kept importable without optional dependencies."""
 
-__version__ = "0.4.0-beta.1"
+__version__ = "0.4.0"
