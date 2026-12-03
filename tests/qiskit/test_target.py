@@ -141,3 +141,26 @@ def test_target_maps_qcis_directives_and_aliases() -> None:
 
     assert {"id", "reset", "delay", "measure", "barrier"} <= set(target.operation_names)
     assert "gphase" not in target.operation_names
+
+
+def test_target_omits_two_qubit_gates_when_device_has_no_couplings() -> None:
+    config = Device.line("no-couplings", 2)
+    device = NormalizedDevice(
+        name="no-couplings",
+        display_name="No couplings",
+        num_qubits=2,
+        qubits=(0, 1),
+        native_gates=("RZ", "CZ"),
+        couplings=(),
+        usable_qubits=(0, 1),
+        invalid_qubits=(),
+        status=DeviceStatus.RUNNING,
+        toll=DeviceToll.FREE,
+        available=True,
+        cqlib_device=config,
+    )
+
+    target = target_from_device(device)
+
+    assert "rz" in target.operation_names
+    assert "cz" not in target.operation_names

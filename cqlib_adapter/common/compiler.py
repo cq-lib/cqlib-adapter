@@ -115,6 +115,12 @@ class CircuitCompiler:
     """Compile translated cqlib circuits into validated QCIS executables."""
 
     _DIRECTIVES = frozenset({"MEASURE", "BARRIER", "RESET", "DELAY", "CLASSICAL_CONTROL"})
+    _BASIS_ALIAS_PAIRS = (
+        ("RXX", "PAULIRXX"),
+        ("RYY", "PAULIRYY"),
+        ("RZZ", "PAULIRZZ"),
+        ("RZX", "PAULIRZX"),
+    )
     # A topology is a directed graph.  Only operations with an actual
     # two-qubit interaction require an edge, and a control/target gate cannot
     # use the reverse edge.  The circuit IR does not expose instruction arity
@@ -234,6 +240,11 @@ class CircuitCompiler:
         if target_basis is None:
             return
         allowed = set(target_basis) | self._DIRECTIVES
+        for legacy, canonical in self._BASIS_ALIAS_PAIRS:
+            if legacy in allowed:
+                allowed.add(canonical)
+            if canonical in allowed:
+                allowed.add(legacy)
         unsupported = sorted(
             {
                 name

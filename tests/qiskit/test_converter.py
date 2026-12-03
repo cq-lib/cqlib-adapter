@@ -385,3 +385,48 @@ def test_interleaved_global_phase_gates_preserve_exact_unitary() -> None:
     assert bundle.metadata.global_phase == pytest.approx(-0.2)
     assert bundle.circuit.global_phase.evaluate() == pytest.approx(-0.2)
     np.testing.assert_allclose(Operator(restored).data, Operator(circuit).data, atol=1e-12)
+
+
+def test_target_basis_accepts_legacy_rxx_alias_with_cqlib_2() -> None:
+    circuit = QuantumCircuit(2, 2)
+    circuit.rxx(0.2, 0, 1)
+    circuit.measure([0, 1], [0, 1])
+
+    artifact = compile_qiskit_circuit(
+        circuit,
+        options=CompilationOptions(target_basis=("RXX",)),
+    )
+
+    assert artifact.qcis
+
+
+def test_classical_register_with_standalone_clbit_and_q_named_creg_roundtrip() -> None:
+    from qiskit.circuit import Clbit
+
+    mixed = QuantumCircuit(QuantumRegister(2, "qr"), ClassicalRegister(1, "q"), [Clbit()])
+    mixed.h(0)
+    mixed.measure(0, 0)
+    mixed.measure(1, 1)
+
+    bundle = qiskit_to_cqlib(mixed)
+    restored = cqlib_to_qiskit(bundle.circuit, metadata=bundle.metadata)
+
+    assert restored.num_qubits == 2
+    assert restored.num_clbits == 2
+    assert [(reg.name, reg.size) for reg in restored.cregs] == [("q", 1)]
+    assert restored.qregs[0].name != "q"
+
+
+def test_fsim_gate_supports_qiskit_operator_and_matches_cqlib_matrix() -> None:
+    import numpy as np
+    from qiskit.quantum_info import Operator
+
+    circuit = QuantumCircuit(2)
+    circuit.append(FSimGate(0.37, 0.53), [0, 1])
+    bundle = qiskit_to_cqlib(circuit)
+
+    np.testing.assert_allclose(
+        Operator(circuit).data,
+        np.array(bundle.circuit.to_matrix(), dtype=complex),
+        atol=1e-12,
+    )

@@ -365,12 +365,30 @@ def cqlib_to_qiskit(
     )
 
     if metadata is not None and metadata.measurements.register_sizes:
-        qreg = QuantumRegister(num_qubits, "q")
+        creg_names = set(metadata.measurements.register_sizes)
+        qreg_name = "q"
+        if qreg_name in creg_names:
+            suffix = 0
+            while f"q_{suffix}" in creg_names:
+                suffix += 1
+            qreg_name = f"q_{suffix}"
+        qreg = QuantumRegister(num_qubits, qreg_name)
         cregs = [
             ClassicalRegister(size, name)
             for name, size in metadata.measurements.register_sizes.items()
         ]
-        output = QuantumCircuit(qreg, *cregs, name=metadata.circuit_name)
+        extra_clbits = num_clbits - sum(metadata.measurements.register_sizes.values())
+        if extra_clbits > 0:
+            from qiskit.circuit import Clbit
+
+            output = QuantumCircuit(
+                qreg,
+                *cregs,
+                [Clbit() for _ in range(extra_clbits)],
+                name=metadata.circuit_name,
+            )
+        else:
+            output = QuantumCircuit(qreg, *cregs, name=metadata.circuit_name)
     else:
         output = QuantumCircuit(
             num_qubits,
